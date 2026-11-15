@@ -473,7 +473,8 @@ struct AddRuleView: View {
             case .exactMeal:
                 ForEach(store.meals) { meal in Button("\(meal.emoji) \(meal.name)") { mealID = meal.id } }
             case .ingredient, .customTag, .person:
-                Button("Set it above") {}
+                // The card that sets it is drawn under this one.
+                Button("Set it below") {}
                     .disabled(true)
             }
         } label: {
@@ -552,16 +553,20 @@ struct AddRuleView: View {
         rule.repeatEveryWeeks = interval
         rule.firstWeek = WeekAnchor.startOfWeek(containing: firstWeek)
         rule.isEnabled = editing?.isEnabled ?? true
+        // A rule for this week only ("use up the cream") stays one when it is edited.
+        rule.expiresAfter = editing?.expiresAfter
         return rule
     }
 
     private var matchingMealCount: Int {
+        // Built once, not once per meal.
+        let context = store.matchContext
         switch previewRule.constraint {
-        case .maximumPrepTime(_, let minutes): store.meals.filter { $0.prepMinutes <= minutes }.count
-        case .excludedOn(_, let matcher): store.meals.filter { !matcher.matches($0, context: store.matchContext) }.count
+        case .maximumPrepTime(_, let minutes): return store.meals.filter { $0.prepMinutes <= minutes }.count
+        case .excludedOn(_, let matcher): return store.meals.filter { !matcher.matches($0, context: context) }.count
         default:
-            previewRule.constraint.matcher.map { candidate in
-                store.meals.filter { candidate.matches($0, context: store.matchContext) }.count
+            return previewRule.constraint.matcher.map { candidate in
+                store.meals.filter { candidate.matches($0, context: context) }.count
             } ?? store.meals.count
         }
     }

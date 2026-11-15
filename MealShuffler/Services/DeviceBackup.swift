@@ -122,6 +122,9 @@ struct DeviceBackupDocument: FileDocument {
             throw error
         }
         placed.commit()
+        // A backup from an earlier week would otherwise sit on screen as this week until the
+        // app was next sent to the background and reopened.
+        store.rollOverIfNeeded()
     }
 
     /// Writes every file into place, keeping each one it replaces until the caller commits
@@ -272,7 +275,7 @@ struct DeviceBackupView: View {
             }
             if busy { ProgressView() }
             if let message { Text(message) }
-        }.navigationTitle("Full backups")
+        }.scrollContentBackground(.hidden).appBackground().navigationTitle("Full backups")
         .task { loadRecovery() }
         .fileExporter(isPresented: $exporting, document: document, contentType: .mealShufflerBackup, defaultFilename: "Meal-Shuffler.mealbackup") { if case .failure(let error) = $0 { message = error.localizedDescription } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.mealShufflerBackup]) { result in
@@ -283,7 +286,7 @@ struct DeviceBackupView: View {
                 pending = try DeviceBackupDocument(wrapper: FileWrapper(url: url, options: []))
             } catch { message = error.localizedDescription }
         }
-        .confirmationDialog("Replace this device's household data?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+        .confirmationDialog("Replace this device's household data?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
             Button("Restore backup", role: .destructive) {
                 guard let pending else { return }
                 do {

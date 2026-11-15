@@ -37,7 +37,7 @@ struct FreezerView: View {
                     }
                 }
             }
-        }.navigationTitle("Freezer")
+        }.scrollContentBackground(.hidden).appBackground().navigationTitle("Freezer")
     }
 }
 
@@ -94,7 +94,7 @@ struct RecipeCollectionsView: View {
                 let titles = store.householdTools.collections.keys.sorted()
                 for offset in offsets { store.householdTools.collections.removeValue(forKey: titles[offset]) }
             }
-        }.navigationTitle("Collections")
+        }.scrollContentBackground(.hidden).appBackground().navigationTitle("Collections")
             .alert("Cannot share this collection", isPresented: $shareTooLarge) {
                 Button("OK", role: .cancel) { }
             } message: {

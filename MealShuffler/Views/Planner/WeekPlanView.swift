@@ -339,7 +339,8 @@ struct WeekPlanView: View {
             }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
-            if let item {
+            // The same days that show the lock button: a day gone or cooked has nothing to lock.
+            if let item, !isPast, !isCompleted {
                 Button {
                     toggleLock(day, nextWeek: nextWeek)
                 } label: {
@@ -397,8 +398,11 @@ struct WeekPlanView: View {
     /// explains itself by not being counted.
     @ViewBuilder private var shuffleButton: some View {
         let nextWeek = router.showsNextWeek
+        // Next week counts days, not entries: a week with one dinner put on it by hand has six
+        // days still to draw, and used to say "All dinners are locked". The same days spin in
+        // `shuffle()` below.
         let count = nextWeek
-            ? (store.nextWeekPlan?.meals.filter { !$0.isLocked }.count ?? 7)
+            ? Weekday.ordered().filter { store.nextWeekPlan?[$0]?.isLocked != true }.count
             : store.remainingDinnerCount
         if count > 0 {
             Button(action: shuffle) {
@@ -894,12 +898,19 @@ struct DaySheet: View {
                         ForEach(MealSwapIntent.allCases) { intent in
                             Button { perform(.replace(intent)) } label: { Label(intent.name, systemImage: intent.symbol) }
                         }
-                        Menu {
-                            ForEach(Weekday.ordered().filter { $0 != day }) { other in
-                                Button(other.name) { perform(.swap(other)) }
+                        // Only days the store will swap with: a dinner to cook on both sides, not
+                        // yet cooked. The others used to be offered and then refused in an alert.
+                        let swappable = Weekday.ordered().filter { other in
+                            other != day && plan?[other]?.kind == .meal && (nextWeek || !store.isCompleted(on: other))
+                        }
+                        if item?.kind == .meal, !swappable.isEmpty {
+                            Menu {
+                                ForEach(swappable) { other in
+                                    Button(other.name) { perform(.swap(other)) }
+                                }
+                            } label: {
+                                Label("Swap with another day", systemImage: "arrow.left.arrow.right")
                             }
-                        } label: {
-                            Label("Swap with another day", systemImage: "arrow.left.arrow.right")
                         }
                     }
                 }
@@ -1149,7 +1160,9 @@ struct MealDetailView: View {
                         Text(meal.name).font(.system(.title, design: .rounded, weight: .bold))
                         Text(meal.subtitle).foregroundStyle(AppTheme.muted)
                         Label(
-                            L10n.string("%ld minutes · %ld servings", meal.prepMinutes, meal.defaultServings),
+                            meal.prepMinutes > 0
+                                ? L10n.string("%ld minutes · %ld servings", meal.prepMinutes, meal.defaultServings)
+                                : L10n.string("Time not specified · %ld servings", meal.defaultServings),
                             systemImage: "clock"
                         )
                         .font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.accent)

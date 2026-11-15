@@ -225,8 +225,8 @@ of 0.5.0. Rough order: the first item unblocks most of the rest.
 markup. It also hosts share landing pages, the Bring! list and the privacy pages. **Deployed
 12 October 2026** at `https://mealshuffler-extract.jorgen-hemnes.workers.dev` and set in
 `project.yml` from 0.7.1. Left: move it to a custom domain before a public release (the
-workers.dev host carries the owner's name), set `SUPPORT_EMAIL`, and pick the extraction model
-from `server/eval/` (see server/README.md).
+workers.dev host carries the owner's name), set `SUPPORT_EMAIL`, and add cookbook photos to
+`server/eval/` before relying on the model for photo import (see server/README.md).
 
 **Needs.** A Cloudflare account and an Anthropic API key. Then:
 
@@ -245,8 +245,9 @@ switching the service off degrades import instead of breaking it.
 **Also before EU users:** a data processing agreement with Anthropic, who processes what is
 sent.
 
-**Cost.** One `claude-opus-5` call at `effort: "low"` per import, capped by
-`DAILY_MODEL_CALL_LIMIT` (200/day), plus Cloudflare's free tier.
+**Cost.** One `claude-haiku-5-5` call at `effort: "low"` per import (`EXTRACTION_MODEL` in
+`server/wrangler.toml`), capped by `DAILY_MODEL_CALL_LIMIT` (200/day), plus Cloudflare's free
+tier.
 
 ### Bring! whole-list check
 

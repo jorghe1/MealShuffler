@@ -56,7 +56,11 @@ struct RemoteRecipeExtractor: RecipeExtractor {
     func extract(fromText text: String) async throws -> ImportedRecipeDraft {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw RecipeImportError.recipeNotFound }
-        var draft = try await send(Payload(text: trimmed), source: .manual)
+        // The service refuses text over 40,000 UTF-16 units outright (MAX_MODEL_CHARS in
+        // server/src/page.ts). Send the start of a longer paste rather than nothing: a recipe
+        // that has not appeared by then is not going to.
+        let sent = String(decoding: Array(trimmed.utf16.prefix(40_000)), as: UTF16.self)
+        var draft = try await send(Payload(text: sent), source: .manual)
         draft.sourceText = trimmed
         return draft
     }
@@ -87,11 +91,17 @@ struct RemoteRecipeExtractor: RecipeExtractor {
                 }
                 throw RecipeImportError.service(L10n.string(key))
             }
-            throw RecipeImportError.recipeNotFound
+            // An error page that is not the service's own JSON (a gateway's HTML 5xx): the
+            // service is down, which is not the same as the page having no recipe.
+            throw RecipeImportError.service(L10n.string("Online extraction is unavailable. Try again or use on-device recognition."))
         }
 
-        let extracted = try JSONDecoder().decode(ExtractedRecipe.self, from: data)
-        return extracted.draft(source: source)
+        do {
+            return try JSONDecoder().decode(ExtractedRecipe.self, from: data).draft(source: source)
+        } catch {
+            // A 200 that is not a recipe. The decoding error itself is not something to show.
+            throw RecipeImportError.service(L10n.string("Online extraction is unavailable. Try again or use on-device recognition."))
+        }
     }
 
     // MARK: - Wire types

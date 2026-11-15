@@ -84,6 +84,8 @@ extension AppStore {
     /// repeat themselves, which looks like the app is broken when it is the rules.
     func tightDays(threshold: Int = 2) -> [(day: Weekday, count: Int)] {
         let active = rules.filter { $0.isActive(inWeek: plan.startDate) && $0.strength == .required }
+        // Built once per call, and narrowed once per day: it was rebuilt for every day, meal and rule.
+        let base = matchContext
         return Weekday.ordered().compactMap { day -> (day: Weekday, count: Int)? in
             let context = self.context(for: day)
             guard context.mode == .cook else { return nil }
@@ -91,17 +93,18 @@ extension AppStore {
                 if case .dinnerMode(let scope, let mode) = rule.constraint { return scope.covers(day) && mode != .cook }
                 return false
             }) { return nil }
+            let dayMatch = base.forDay(day)
             let fitting = meals.filter { meal in
                 active.allSatisfy { rule in
                     switch rule.constraint {
                     case .requiredOn(let scope, let matcher):
-                        return !scope.covers(day) || matcher.matches(meal, context: matchContext.forDay(day))
+                        return !scope.covers(day) || matcher.matches(meal, context: dayMatch)
                     case .excludedOn(let scope, let matcher):
-                        return !scope.covers(day) || !matcher.matches(meal, context: matchContext.forDay(day))
+                        return !scope.covers(day) || !matcher.matches(meal, context: dayMatch)
                     case .maximumPrepTime(let scope, let minutes):
                         return !scope.covers(day) || (meal.prepMinutes > 0 && meal.prepMinutes <= minutes)
                     case .maximumPerWeek(let matcher, 0):
-                        return !matcher.matches(meal, context: matchContext)
+                        return !matcher.matches(meal, context: base)
                     default:
                         return true
                     }

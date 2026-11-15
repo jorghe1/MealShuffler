@@ -36,11 +36,24 @@ jobs:
       - name: Check argument labels against the functions they call
         run: python3 ci/check-swift-call-labels.py
 
+      - name: Check theme colours against the asset catalog
+        run: python3 ci/sync-theme-colors.py --check
+
       - name: Lint property lists
         run: |
           python3 - <<'PY'
           import plistlib, sys
-          for path in ("MealShuffler/Info.plist", "MealShuffler/PrivacyInfo.xcprivacy"):
+          # Every manifest and entitlement file that ships: upload validation reads the
+          # extensions' privacy manifests one by one, and a malformed one fails after signing.
+          for path in (
+              "MealShuffler/Info.plist",
+              "MealShuffler/PrivacyInfo.xcprivacy",
+              "MealShuffler/MealShuffler.entitlements",
+              "MealShufflerWidget/PrivacyInfo.xcprivacy",
+              "MealShufflerWidget/MealShufflerWidget.entitlements",
+              "MealShufflerShare/PrivacyInfo.xcprivacy",
+              "MealShufflerShare/MealShufflerShare.entitlements",
+          ):
               with open(path, "rb") as handle:
                   plistlib.load(handle)
               print("ok", path)

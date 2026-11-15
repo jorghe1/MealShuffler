@@ -86,7 +86,10 @@ struct ChainedRecipeExtractor: RecipeExtractor {
             do {
                 let draft = try await attempt(extractor)
                 if draft.hasUsableIngredients && draft.servingsConfirmed { return draft }
-                if partial == nil { partial = draft }
+                // Keep the first partial draft, unless it has nothing to shop for and this one does.
+                if partial == nil || (partial?.hasUsableIngredients == false && draft.hasUsableIngredients) {
+                    partial = draft
+                }
             } catch is CancellationError { throw CancellationError() }
             catch { lastError = error }
         }
@@ -131,9 +134,12 @@ struct RecipeImportService: RecipeExtractor {
         guard let html = Self.decodeHTML(data, response: http) else {
             throw RecipeImportError.recipeNotFound
         }
-        let heroImage = Self.heroImageURL(in: html, pageURL: url)
+        // Where the page ended up after redirects: relative image links and the recipe's own
+        // "url" are written against that address, not the one that was shared.
+        let pageURL = response.url ?? url
+        let heroImage = Self.heroImageURL(in: html, pageURL: pageURL)
 
-        if let recipe = Self.extractRecipeObject(from: html, pageURL: url) {
+        if let recipe = Self.extractRecipeObject(from: html, pageURL: pageURL) {
             let ingredients = Self.parseIngredients(recipe["recipeIngredient"] ?? recipe["ingredients"])
             let instructions = Self.parseInstructions(recipe["recipeInstructions"])
             guard !ingredients.isEmpty || !instructions.isEmpty else {
@@ -142,11 +148,15 @@ struct RecipeImportService: RecipeExtractor {
                 return try Self.microdataDraft(html: html, url: url, heroImage: heroImage)
             }
             let name = (recipe["name"] as? String).map(Self.decodingEntities) ?? L10n.string("Imported recipe")
+            // Many pages give prepTime and cookTime and leave totalTime out.
+            let totalTime = Self.parseDuration(recipe["totalTime"] as? String)
+            let prepTime = Self.parseDuration(recipe["prepTime"] as? String)
+            let cookTime = Self.parseDuration(recipe["cookTime"] as? String)
             return Self.draft(
                 name: name,
                 subtitle: Self.shortSubtitle(recipe["description"] as? String, fallback: url.host),
-                prepMinutes: Self.parseDuration(recipe["totalTime"] as? String),
-                activeMinutes: Self.parseDuration(recipe["prepTime"] as? String),
+                prepMinutes: totalTime > 0 ? totalTime : prepTime + cookTime,
+                activeMinutes: prepTime,
                 servings: Self.parseServings(recipe["recipeYield"]),
                 ingredientLines: ingredients,
                 instructions: instructions,
@@ -164,19 +174,24 @@ struct RecipeImportService: RecipeExtractor {
     /// and nothing else, which is how an import arrives with a title and an empty shopping
     /// list.
     static func microdataDraft(html: String, url: URL, heroImage: URL?) throws -> ImportedRecipeDraft {
-        guard let html = recipeScope(in: html) else { throw RecipeImportError.recipeNotFound }
-        let ingredients = microdataValues(in: html, property: "recipeIngredient")
+        // The recipe element only. The page's <title> sits outside it, so that is read from
+        // the whole page.
+        guard let scope = recipeScope(in: html) else { throw RecipeImportError.recipeNotFound }
+        let ingredients = microdataValues(in: scope, property: "recipeIngredient")
         guard !ingredients.isEmpty else { throw RecipeImportError.recipeNotFound }
-        let instructions = microdataValues(in: html, property: "recipeInstructions")
-        let name = microdataValues(in: html, property: "name").first
+        let instructions = microdataValues(in: scope, property: "recipeInstructions")
+        let name = microdataValues(in: scope, property: "name").first
             ?? titleTag(in: html)
             ?? L10n.string("Imported recipe")
+        let totalTime = parseDuration(microdataValues(in: scope, property: "totalTime").first)
+        let prepTime = parseDuration(microdataValues(in: scope, property: "prepTime").first)
+        let cookTime = parseDuration(microdataValues(in: scope, property: "cookTime").first)
         return draft(
             name: name,
-            subtitle: shortSubtitle(microdataValues(in: html, property: "description").first, fallback: url.host),
-            prepMinutes: parseDuration(microdataValues(in: html, property: "totalTime").first),
-            activeMinutes: parseDuration(microdataValues(in: html, property: "prepTime").first),
-            servings: parseServings(microdataValues(in: html, property: "recipeYield").first),
+            subtitle: shortSubtitle(microdataValues(in: scope, property: "description").first, fallback: url.host),
+            prepMinutes: totalTime > 0 ? totalTime : prepTime + cookTime,
+            activeMinutes: prepTime,
+            servings: parseServings(microdataValues(in: scope, property: "recipeYield").first),
             ingredientLines: ingredients,
             instructions: instructions,
             heroImage: heroImage,
@@ -294,7 +309,8 @@ struct RecipeImportService: RecipeExtractor {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
                   let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
                   let range = Range(match.range(at: 1), in: html) else { continue }
-            let candidate = String(html[range])
+            // Attribute values are HTML-escaped: "a.jpg?w=1200&amp;h=630".
+            let candidate = decodingEntities(String(html[range]))
             if let resolved = URL(string: candidate, relativeTo: pageURL)?.absoluteURL,
                resolved.scheme?.lowercased() == "https" {
                 return resolved
@@ -318,7 +334,10 @@ struct RecipeImportService: RecipeExtractor {
             }
         }
 
-        for encoding in [String.Encoding.isoLatin1, .windowsCP1252, .utf16, .macOSRoman] {
+        // Windows-1252 first: it is ISO-8859-1 plus the dashes and quotes ("2–3 ss") in the range
+        // where Latin-1 has control characters. Latin-1 accepts every byte, so it is the end of
+        // the line.
+        for encoding in [String.Encoding.windowsCP1252, .isoLatin1] {
             if let text = String(data: data, encoding: encoding) { return text }
         }
         return nil
@@ -337,9 +356,14 @@ struct RecipeImportService: RecipeExtractor {
         var candidates: [[String: Any]] = []
         for match in regex.matches(in: html, range: range) {
             guard let contentRange = Range(match.range(at: 1), in: html) else { continue }
-            let text = decodingEntities(String(html[contentRange]))
-            guard let data = text.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) else { continue }
+            // Parsed as written first. A script element is not entity-decoded by a browser, and
+            // decoding `&quot;` inside a JSON string breaks the JSON. Only a block that does not
+            // parse as written (a page that escaped the whole thing) is decoded and tried again.
+            let raw = String(html[contentRange])
+            func parse(_ text: String) -> Any? {
+                text.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+            }
+            guard let json = parse(raw) ?? parse(decodingEntities(raw)) else { continue }
             collectRecipes(in: json, depth: 0, into: &candidates)
         }
         func identityScore(_ candidate: [String: Any]) -> Int {
@@ -418,11 +442,19 @@ struct RecipeImportService: RecipeExtractor {
             .filter { !$0.isEmpty }
     }
 
+    /// Minutes in an ISO 8601 duration ("PT1H30M", "P0Y0M0DT0H35M0.000S", "P1DT2H").
+    ///
+    /// Hours and minutes are read after the "T" only: before it, "M" means months, and a
+    /// duration written out in full used to read its "0M" months as zero minutes.
     static func parseDuration(_ value: String?) -> Int {
-        guard let value else { return 0 }
-        let hours = captureNumber(in: value, pattern: #"(\d+)H"#) ?? 0
-        let minutes = captureNumber(in: value, pattern: #"(\d+)M"#) ?? 0
-        return hours * 60 + minutes
+        guard let value = value?.uppercased() else { return 0 }
+        let parts = value.split(separator: "T", maxSplits: 1, omittingEmptySubsequences: false)
+        let datePart = parts.count > 1 ? String(parts[0]) : ""
+        let timePart = parts.count > 1 ? String(parts[1]) : value
+        let days = captureNumber(in: datePart, pattern: #"(\d+)D"#) ?? 0
+        let hours = captureNumber(in: timePart, pattern: #"(\d+)H"#) ?? 0
+        let minutes = captureNumber(in: timePart, pattern: #"(\d+)M"#) ?? 0
+        return days * 1440 + hours * 60 + minutes
     }
 
     static func captureNumber(in value: String, pattern: String) -> Int? {
@@ -433,6 +465,14 @@ struct RecipeImportService: RecipeExtractor {
     }
 
     static func parseServings(_ value: Any?) -> Int {
+        // "recipeYield": [4, "4 porsjoner"] -- a list in any mix of numbers and text.
+        if let list = value as? [Any] {
+            for element in list {
+                let servings = parseServings(element)
+                if servings > 0 { return servings }
+            }
+            return 0
+        }
         if let number = value as? Int { return max(number, 1) }
         let text = (value as? String) ?? (value as? [String])?.first ?? ""
         return captureNumber(in: text, pattern: #"(\d+)"#) ?? 0
@@ -648,8 +688,9 @@ enum IngredientParser {
         "boks", "bokser", "can", "cans", "tin", "tins",
         "pose", "bag", "bags", "beger", "tub", "tubs",
         "glass", "jar", "jars", "potte", "pot", "pots",
-        "flaske", "flasker", "poser", "pakke", "pakker", "bottle", "bottles"
-        , "cup", "cups", "oz", "ounce", "ounces", "lb", "lbs", "pound", "pounds",
+        "flaske", "flasker", "poser", "pakke", "pakker", "pk", "pack", "packs", "potter",
+        "bottle", "bottles", "krm",
+        "cup", "cups", "oz", "ounce", "ounces", "lb", "lbs", "pound", "pounds",
         "clove", "cloves", "fedd", "pinch", "klype", "handful", "håndfull"
     ])
 
@@ -671,6 +712,9 @@ enum IngredientParser {
         var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"^[•*\-]\s*"#, with: "", options: .regularExpression)
         guard !line.isEmpty else { return nil }
+        // "ca. 500 g kjøttdeig": the amount is still 500 g. The untouched line is kept as the source.
+        line = line.replacingOccurrences(of: #"^(?:ca\.?|cirka|omtrent|about|approx\.?)\s+(?=[\d½¼¾⅓⅔])"#,
+                                         with: "", options: [.regularExpression, .caseInsensitive])
         // Normalize container-first notation before reading amounts; retain the untouched source.
         line = line.replacingOccurrences(of: #"^(\d+)\s+(boks(?:er)?|cans?|tins?|pakker?|poser?)\s*(?:à|a|of|[x×])\s*(\d+(?:[.,]\d+)?)\s*(g|kg|ml|dl|l)\b"#,
             with: "$1 × $3 $4 $2", options: [.regularExpression, .caseInsensitive])

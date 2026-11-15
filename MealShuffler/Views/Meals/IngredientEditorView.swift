@@ -16,10 +16,15 @@ struct IngredientEditorView: View {
     init(ingredient: Ingredient, save: @escaping (Ingredient) -> Void) {
         original = ingredient; self.save = save
         _name = State(initialValue: ingredient.name)
-        _quantity = State(initialValue: ingredient.hasKnownQuantity ? String(ingredient.quantity) : "")
-        _upper = State(initialValue: ingredient.upperQuantity.map { String($0) } ?? "")
+        // As the household would type it: "500", not "500.0", and with the locale's decimal
+        // mark, which is the one on a Norwegian decimal pad.
+        func text(_ value: Double) -> String {
+            value.formatted(.number.grouping(.never).precision(.fractionLength(0...3)))
+        }
+        _quantity = State(initialValue: ingredient.hasKnownQuantity ? text(ingredient.quantity) : "")
+        _upper = State(initialValue: ingredient.upperQuantity.map(text) ?? "")
         _unit = State(initialValue: ingredient.unit)
-        _packageQuantity = State(initialValue: ingredient.packageQuantity.map { String($0) } ?? "")
+        _packageQuantity = State(initialValue: ingredient.packageQuantity.map(text) ?? "")
         _packageUnit = State(initialValue: ingredient.packageUnit ?? "")
         _section = State(initialValue: ingredient.section ?? "")
         _note = State(initialValue: ingredient.amountNote ?? "")
@@ -41,13 +46,13 @@ struct IngredientEditorView: View {
                     TextField("Name", text: $name)
                     TextField("Amount", text: $quantity).keyboardType(.decimalPad)
                     TextField("Upper amount (optional)", text: $upper).keyboardType(.decimalPad)
-                    TextField("Unit", text: $unit)
+                    TextField("Unit", text: $unit).textInputAutocapitalization(.never)
                     TextField("Amount note (optional)", text: $note)
                     Text("Leave the amount empty when it is not specified. Use an amount note for “to taste”.").font(.caption)
                 }
                 Section("Package size") {
                     TextField("Amount per package", text: $packageQuantity).keyboardType(.decimalPad)
-                    TextField("Package unit", text: $packageUnit)
+                    TextField("Package unit", text: $packageUnit).textInputAutocapitalization(.never)
                 }
                 Section {
                     TextField("Recipe section", text: $section)

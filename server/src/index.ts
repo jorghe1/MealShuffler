@@ -47,7 +47,7 @@ export interface Env {
    * Per-IP cap. The one a client cannot rotate its way out of.
    *
    * Without it the whole abuse control was an `X-Install-Id` header the caller chooses:
-   * a new UUID per request bought unlimited access to an Opus-backed endpoint carrying tens
+   * a new UUID per request bought unlimited access to a model-backed endpoint carrying tens
    * of thousands of input tokens per call.
    */
   IP_RATE_LIMITER: { limit: (options: { key: string }) => Promise<{ success: boolean }> };

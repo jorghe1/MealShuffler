@@ -179,12 +179,6 @@ struct DinnerReminderService: ReminderScheduling, @unchecked Sendable {
         return settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
     }
 
-    /// True once the user has answered the system prompt either way. Used to decide whether
-    /// asking again can do anything, since a second request on a denied app is a no-op.
-    func hasBeenAsked() async -> Bool {
-        await center.notificationSettings().authorizationStatus != .notDetermined
-    }
-
     /// Registers the buttons that appear on reminders.
     ///
     /// Must happen before anything is scheduled: a notification naming a category that was
@@ -357,11 +351,16 @@ struct DinnerReminderService: ReminderScheduling, @unchecked Sendable {
         var chosen: [Candidate] = []
         for (_, group) in byDay {
             let mentionsNudge = group.contains { $0.kind == .planNextWeek }
-            let concrete = group.filter { $0.kind != .planNextWeek }
+            // Only reminders that have something to say may lead. A shopping day with nothing
+            // to shop for has no text, and as the lead it silenced the whole day: tonight's
+            // dinner, the new-week reminder and the nudge about next week all went with it.
+            let concrete = group.filter {
+                $0.kind != .planNextWeek && content(for: $0, schedule: schedule, calendar: calendar) != nil
+            }
             if var lead = concrete.max(by: { $0.kind < $1.kind }) {
                 lead.mentionsEmptyNextWeek = mentionsNudge
                 chosen.append(lead)
-            } else if let nudge = group.first {
+            } else if let nudge = group.first(where: { $0.kind == .planNextWeek }) {
                 chosen.append(nudge)
             }
         }

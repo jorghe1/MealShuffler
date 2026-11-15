@@ -187,6 +187,6 @@ before you check the code.
 
 - **The v1 → v2 migration.** It only runs against real saved state, so it cannot be tested in
   CI. Install over an existing copy of the app on your own phone — not a clean install.
-- **The extraction service.** `server/` deploys separately with `wrangler deploy`. With
-  `RecipeServiceBaseURL` empty in `Info.plist` the app never calls it, which is the correct
-  state until it is deployed.
+- **The extraction service.** `server/` deploys separately with `wrangler deploy`; a
+  TestFlight build does not deploy or test it. The build carries its address from
+  `RECIPE_SERVICE_BASE_URL` in `project.yml`; with that empty the app never calls it.

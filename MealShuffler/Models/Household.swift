@@ -74,6 +74,4 @@ struct Household: Identifiable, Codable, Hashable {
         self.members = members
         self.inviteCode = inviteCode
     }
-
-    var inviteURL: URL { URL(string: "mealshuffler://join/\(inviteCode)")! }
 }

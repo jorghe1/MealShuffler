@@ -48,10 +48,14 @@ struct DinnerPhotoSheet: View {
                     Label("Choose from photos", systemImage: "photo.on.rectangle")
                 }
                 .buttonStyle(.secondaryFullWidth)
-                Button("Not now") { dismiss() }
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.muted)
-                    .frame(minHeight: 44)
+                // The frame is on the label: on the button it grows the layout, not the hit area.
+                Button { dismiss() } label: {
+                    Text("Not now")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.muted)
+                        .frame(maxWidth: .infinity, minHeight: AppTheme.tapTarget)
+                        .contentShape(Rectangle())
+                }
             }
             .disabled(isSaving)
         }

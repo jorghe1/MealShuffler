@@ -29,23 +29,14 @@
 "NO THANKS" = "NEI TAKK";
 "LIKE" = "LIKER";
 "About %ld min" = "Ca. %ld min";
-"A few rules to get started" = "Noen regler å starte med";
-"Turn off anything that doesn't fit. You can create much more detailed rules later." = "Skru av det som ikke passer. Du kan lage langt mer detaljerte regler senere.";
-"People at dinner" = "Personer til middag";
-"Create my first week" = "Lag min første uke";
 
 /* Week planner */
 "This week" = "Denne uka";
 "MEAL PLAN" = "MIDDAGSPLAN";
-"A good week, a great appetite" = "God uke, god appetitt";
 "Shuffle week" = "Stokk uka";
-"Tap ••• for quicker, cheaper or favorite meals, or to swap days." = "Trykk på ••• for raskere, billigere, favoritter eller bytte av dag.";
-"Shuffle the rest" = "Stokk resten";
 "Make rule preferred" = "Gjør regelen til «Helst»";
 "%ld rule conflict" = "%ld regelkonflikt";
 "%ld rule conflicts" = "%ld regelkonflikter";
-"Replace dinner" = "Bytt middag";
-"Move" = "Flytt";
 "Swap with another day" = "Bytt med en annen dag";
 "We cooked this" = "Vi lagde denne";
 "Not for today" = "Ikke i dag";
@@ -88,8 +79,6 @@
 "Increase the number of extra servings on %@." = "Øk antall ekstra porsjoner på %@.";
 "%@ is set to leftovers, but no earlier dinner can be used." = "%@ er satt til rester, men ingen tidligere middag kan brukes.";
 "Choose an earlier day and make extra servings." = "Velg en tidligere dag og lag ekstra porsjoner.";
-"The rules required meals outside your favorites: %@." = "Reglene krevde retter utenfor favorittene dine: %@.";
-"Add more favorites in these categories." = "Legg til flere favoritter i disse kategoriene.";
 "No plan was found for %@." = "Fant ingen plan for %@.";
 "“%@” cannot be satisfied on %@." = "«%@» kan ikke oppfylles på %@.";
 "Add a suitable meal or make the rule preferred." = "Legg til en passende rett eller gjør regelen til «Helst».";
@@ -97,18 +86,13 @@
 "Unlock the day or make the rule preferred." = "Lås opp dagen eller gjør regelen til «Helst».";
 "“%@” allows %ld, but the plan needs %ld." = "«%@» tillater %ld, men planen trenger %ld.";
 "Raise the limit or replace a locked dinner." = "Øk grensen eller bytt en låst middag.";
-"“%@” requires %ld, but only %ld are possible." = "«%@» krever %ld, men bare %ld er mulig.";
 "Add more suitable meals." = "Legg til flere passende retter.";
 "“%@” is broken: %@ takes about %ld min." = "«%@» brytes: %@ tar ca. %ld min.";
 "Choose “Something quicker” for the dinner." = "Velg «Noe raskere» på middagen.";
 
 /* Meal library and editor */
-"My meals" = "Mine retter";
 "Search meals" = "Søk i retter";
 "Import stopped" = "Importen stoppet";
-"Build your family's menu" = "Bygg familiens meny";
-"A meal can be complete or simply a name with ingredients." = "En rett kan være komplett eller bare et navn med ingredienser.";
-"Link" = "Lenke";
 "Photo" = "Bilde";
 "MINE" = "EGEN";
 "Mark as family favorite" = "Merk som familiefavoritt";
@@ -136,13 +120,10 @@
 "Imported from photo – check the text before saving" = "Importert fra bilde – kontroller teksten før lagring";
 
 /* Grocery list and exports */
-"Grocery list" = "Handleliste";
 "Ready to shop" = "Klar til å handle";
-"%ld of %ld items remaining" = "%ld av %ld varer gjenstår";
 "Export" = "Eksport";
 "Share as text" = "Del som tekst";
 "Apple Reminders" = "Apple Påminnelser";
-"Added %ld items to the “Meal Shuffler” list in Reminders." = "La til %ld varer i listen «Meal Shuffler» i Påminnelser.";
 "For: %@" = "Til: %@";
 "Access to Reminders was not granted." = "Tilgang til Påminnelser ble ikke gitt.";
 "Create a default list in Reminders first." = "Opprett en standardliste i Påminnelser først.";
@@ -161,19 +142,13 @@
 
 /* Rules */
 "Rules written as plain sentences" = "Regler som vanlige setninger";
-"Required rules must be followed. Preferred rules influence the choice, but never block an otherwise good week." = "«Må»-regler følges alltid. «Helst»-regler påvirker valget, men stopper aldri en ellers god uke.";
-"Your rules" = "Dine regler";
 "Required" = "Må";
 "Preferred" = "Helst";
-"Create a new rule" = "Lag en ny regel";
 "Settings" = "Innstillinger";
-"Family and sharing" = "Familie og deling";
-"Show onboarding again" = "Vis introduksjonen på nytt";
 "Start onboarding again?" = "Starte introduksjonen på nytt?";
 "Start over" = "Start på nytt";
 "Rules and custom meals are kept, but taste choices and the weekly plan are reset." = "Regler og egne retter beholdes, men smakene dere har valgt og ukeplanen nullstilles.";
 "What should the rule do?" = "Hva skal regelen gjøre?";
-"Choose a template and tap the green words to change the sentence." = "Velg en mal og trykk på de grønne ordene for å endre setningen.";
 "How strict?" = "Hvor strengt?";
 "Strength" = "Styrke";
 "The plan shows a conflict if the rule cannot be followed." = "Planen viser en konflikt hvis regelen ikke kan følges.";
@@ -181,14 +156,8 @@
 "%ld of %ld meals work with this choice" = "%ld av %ld retter kan brukes med dette valget";
 "Add rule" = "Legg til regel";
 "New rule" = "Ny regel";
-"RULE" = "REGEL";
-"On" = "På";
-"we'll have" = "skal vi ha";
-"we won't have" = "skal vi ikke ha";
 "Maximum" = "Maks";
-"At least" = "Minst";
 "per week" = "per uke";
-"dinner should take" = "skal middagen ta";
 "at most" = "maks";
 "Target" = "Mål";
 "Set day" = "Fast dag";
@@ -201,14 +170,9 @@
 "Enough %@" = "Nok %@";
 "Quick dinner" = "Rask middag";
 "Category" = "Kategori";
-"Specific meal" = "Bestemt rett";
 
 /* Rule summaries and starter rules */
 "Selected meal" = "Valgt rett";
-"No %@ on %@" = "Ingen %@ på %@";
-"Maximum %ld × %@ per week" = "Maks %ld × %@ per uke";
-"At least %ld × %@ per week" = "Minst %ld × %@ per uke";
-"Maximum %ld min on %@" = "Maks %ld min på %@";
 "Fish on Tuesday" = "Fisketirsdag";
 "Fish on Thursday" = "Fisketorsdag";
 "Varied protein" = "Variert protein";
@@ -332,16 +296,10 @@
 "Family" = "Familie";
 "Household" = "Husstand";
 "Name" = "Navn";
-"OWNER" = "EIER";
 "Add member" = "Legg til medlem";
-"Share" = "Del";
-"Share invitation" = "Del invitasjon";
-"Share this week's meal plan" = "Del ukas middagsplan";
-"Invite code" = "Invitasjonskode";
 "New family member" = "Nytt familiemedlem";
 "My family" = "Min familie";
 "Me" = "Meg";
-"Invite code %@ was received. It is ready to sync when an external household adapter is connected." = "Invitasjonskode %@ er mottatt. Koden er klar for synkronisering når en ekstern husholdningsadapter kobles til.";
 
 /* Community */
 "From other dinner tables" = "Fra andre middagsbord";
@@ -378,7 +336,6 @@
 /* Phase 1: scoped regeneration, servings source of truth, plan notes */
 "%ld people at dinner" = "%ld personer til middag";
 "Servings" = "Porsjoner";
-"Used for portions and shopping quantities. Adding people to the list below does not change it." = "Brukes til porsjoner og handlemengder. Å legge til personer i listen nedenfor endrer det ikke.";
 "To satisfy your rules we also used: %@." = "For å oppfylle reglene brukte vi også: %@.";
 "Add more meals in these categories to get more choice." = "Legg til flere retter i disse kategoriene for å få mer å velge mellom.";
 
@@ -386,26 +343,18 @@
 "History" = "Historikk";
 "Next week" = "Neste uke";
 "Share this week" = "Del denne uka";
-"Get ahead" = "Kom i forkant";
 "This plan takes over automatically when the week turns. Your current week is untouched." = "Planen tas automatisk i bruk når neste uke begynner. Planen for denne uka beholdes.";
 "Nothing planned for next week yet." = "Ingenting planlagt for neste uke ennå.";
-"Build it now and it will be waiting when the week turns." = "Lag planen nå, så er den klar når neste uke begynner.";
-"Plan next week" = "Planlegg neste uke";
 "Shuffle next week" = "Stokk neste uke";
 "Discard next week" = "Slett planen for neste uke";
 "Remind me what's for dinner" = "Minn meg på hva som er til middag";
 "Reminder time" = "Tidspunkt for påminnelse";
 "Dinner today" = "Middag i dag";
-"Takeaway tonight." = "Takeaway i kveld.";
-"Leftovers tonight." = "Rester i kveld.";
-"%@ · about %ld min" = "%@ · ca. %ld min";
 
 /* Phase 4: accessibility labels and empty states */
 "Lock this day" = "Lås denne dagen";
 "Unlock this day" = "Lås opp denne dagen";
-"Options for %@" = "Valg for %@";
 "Opens the recipe" = "Åpner oppskriften";
-"Export grocery list" = "Eksporter handleliste";
 "Nothing to buy yet" = "Ingenting å handle ennå";
 "Plan some dinners and the ingredients show up here, sorted by aisle." = "Planlegg noen middager, så dukker ingrediensene opp her, sortert etter avdeling.";
 "No meals match “%@”" = "Ingen retter passer med «%@»";
@@ -427,7 +376,6 @@
 "Aisle" = "Avdeling";
 "Amount and unit are optional. Leave them out for things you just need some of." = "Mengde og enhet er valgfritt. La dem stå tomme for ting du bare trenger litt av.";
 "Already have it" = "Har det allerede";
-"Already at home" = "Har allerede";
 "Put back" = "Legg tilbake";
 "Remove" = "Fjern";
 "%@, already at home" = "%@, allerede hjemme";
@@ -450,8 +398,6 @@
 "Reading the recipe…" = "Leser oppskriften…";
 "Could not read that" = "Klarte ikke å lese den";
 "Try again" = "Prøv igjen";
-"Read from a photo — check the details before saving." = "Lest fra et bilde – kontroller detaljene før du lagrer.";
-"Reading pasted text needs the import service, which is not set up yet." = "Å lese innlimt tekst krever importtjenesten, som ikke er satt opp ennå.";
 "Saving…" = "Lagrer…";
 "Saved to Meal Shuffler" = "Lagret i Meal Shuffler";
 "Open the app to finish adding it." = "Åpne appen for å fullføre.";
@@ -464,7 +410,6 @@
 "Try another week" = "Prøv en annen uke";
 "Rules we assumed" = "Forslag til regler";
 "Start planning" = "Start planleggingen";
-"Jumps to that day" = "Hopper til den dagen";
 "All" = "Alle";
 "Favorites" = "Favoritter";
 "Mine" = "Mine";
@@ -740,31 +685,25 @@
 "Worth the extra half hour" = "Verdt den ekstra halvtimen";
 
 /* Undo, the day picker, the settings screen and the new reminders. */
-"%@ takes about %ld min, so dinner lands at %@." = "%@ tar ca. %ld min, så middagen er klar %@.";
 "%ld %@" = "%ld %@";
 "%ld days ago" = "For %ld dager siden";
 "%ld dinners ready to take over" = "%ld middager klare til neste uke";
-"%ld of %ld still to buy" = "%ld av %ld igjen å kjøpe";
 "About" = "Om";
 "Already on %@" = "Allerede på %@";
 "Choose" = "Velg";
 "Choose a dinner" = "Velg en middag";
-"Choose the dinner for %@" = "Velg middagen for %@";
 "Different meals" = "Ulike retter";
 "Dinner on %@" = "Middag på %@";
 "Due a turn" = "På tide igjen";
 "Longest since you cooked it, first. Long-press to put one on a day." = "Rettene dere ikke har laget på lengst tid, vises først. Trykk og hold for å legge en på en dag.";
-"Marks it a family favorite" = "Merker den som familiefavoritt";
 "Meal Shuffler needs permission to send reminders. You can turn it on in iOS Settings." = "Meal Shuffler trenger tillatelse til å sende påminnelser. Du kan slå det på i Innstillinger-appen.";
 "Never cooked" = "Aldri laget";
 "Next week is still empty" = "Neste uke er fortsatt tom";
 "No meals match" = "Ingen retter passer";
 "Not now" = "Ikke nå";
-"Nothing planned yet. Get ahead in one tap." = "Ingenting planlagt ennå. Kom i forkant med ett trykk.";
 "Notifications are off" = "Varsler er av";
 "Notifications are off for Meal Shuffler. You can turn them on later in Settings." = "Varsler er av for Meal Shuffler. Du kan slå dem på senere i Innstillinger-appen.";
 "One notification a day, at a time you choose." = "Ett varsel om dagen, på et tidspunkt du velger.";
-"Open Meal Shuffler to line up next week's dinners." = "Åpne Meal Shuffler for å sette opp middagene for neste uke.";
 "Open Settings" = "Åpne Innstillinger";
 "Pausing %@" = "Pause av %@";
 "Plan for %@" = "Plan for %@";
@@ -775,8 +714,6 @@
 "Shop order" = "Butikkrekkefølge";
 "Shopping day" = "Handledag";
 "Swap of two days" = "Bytte av to dager";
-"Takes it off the list" = "Tar den av listen";
-"The dinner reminder tells you what tonight's meal is, and follows the plan when you reshuffle a day. When next week is empty you get one nudge to plan it." = "Middagspåminnelsen sier hva som er kveldens rett, og følger planen når du stokker om en dag. Når neste uke er tom, får du én påminnelse om å planlegge den.";
 "This week: %@" = "Denne uka: %@";
 "Time to start cooking" = "På tide å begynne å lage mat";
 "Today" = "I dag";
@@ -784,11 +721,8 @@
 "Undo" = "Angre";
 "Undo: %@" = "Angre: %@";
 "Version" = "Versjon";
-"What you have cooked, and what is due a turn" = "Hva dere har spist, og hva det er lenge siden";
 "What's for dinner" = "Hva er til middag";
 "Yesterday" = "I går";
-"Your grocery list is ready in Meal Shuffler." = "Handlelisten din er klar i Meal Shuffler.";
-"Your week" = "Uka din";
 
 /* The wider rule vocabulary, pantry staples, and the scan and paste imports. */
 "%@ at least every %ld weeks" = "%@ minst hver %ld. uke";
@@ -803,15 +737,12 @@
 "Always at home" = "Alltid hjemme";
 "Always have this" = "Har alltid denne";
 "Amounts and aisles are what the shopping list is built from. Change an aisle here if something is filed in the wrong place." = "Mengder og avdelinger er det handlelisten bygges av. Endre avdeling her hvis noe havner feil sted.";
-"at least every" = "minst hver";
 "Bring back" = "Hent tilbake";
 "Bring back %@" = "Hent tilbake %@";
 "Choose someone" = "Velg noen";
 "Day plan" = "Dagsplan";
-"Don't repeat a dinner within" = "Ikke gjenta en middag innen";
 "every day" = "hver dag";
 "Free up a day, or make the rule preferred." = "Frigjør en dag, eller gjør regelen til «Helst».";
-"Have" = "Ha";
 "How that reads" = "Slik leses det";
 "Ingredient" = "Ingrediens";
 "Ingredient, for example almonds" = "Ingrediens, for eksempel mandler";
@@ -819,12 +750,7 @@
 "Label" = "Merkelapp";
 "Label, for example kid-friendly" = "Merkelapp, for eksempel barnevennlig";
 "Matched by name, so “olive oil” covers every recipe that calls for it, whatever the amount." = "Søker på navn, så «olivenolje» dekker alle oppskrifter som bruker den, uansett mengde.";
-"Never" = "Aldri";
-"Never %@" = "Aldri %@";
-"No %@ two days running" = "Ikke %@ to dager på rad";
 "No repeats" = "Ingen gjentakelser";
-"No repeats within %ld weeks" = "Ingen gjentakelser innen %ld uker";
-"No repeats within the week" = "Ingen gjentakelser i løpet av uka";
 "Not in a row" = "Ikke på rad";
 "Nothing recognized yet." = "Ingenting er gjenkjent ennå.";
 "Nothing yet. Add items here, or long-press a line on the shopping list." = "Ingenting ennå. Legg til varer her, eller trykk og hold på en linje i handlelisten.";
@@ -838,16 +764,12 @@
 "Read recipe" = "Les oppskriften";
 "Remove the label %@" = "Fjern merkelappen %@";
 "Rules cover the day plan too: eating out, nobody home, or living off leftovers can be stated once here instead of set on the day every week." = "Regler kan også gjelde dagsplanen: Spise ute, ingen hjemme eller rester kan angis én gang her i stedet for på dagen hver uke.";
-"Saving adds a second one. Cancel and edit the original instead if that is what you meant." = "Hvis du lagrer, får du to like retter. Avbryt og rediger den opprinnelige i stedet hvis det var det du mente.";
-"Scan" = "Skann";
-"Set it above" = "Angi den over";
 "Spread out %@" = "Spre %@";
 "Swap one of the two days." = "Bytt en av de to dagene.";
 "The rule “%@” already decides this. Change it under Rules." = "Regelen «%@» bestemmer allerede dette. Endre den under Regler.";
 "the weekend" = "helgen";
 "This cannot hold alongside “%@”." = "Dette kan ikke gjelde sammen med «%@».";
 "two days running" = "to dager på rad";
-"we're" = "er vi";
 "weekdays" = "hverdager";
 "what %@ dislikes" = "det %@ ikke liker";
 "What is the rule about?" = "Hva handler regelen om?";
@@ -897,9 +819,7 @@
 "Read on this device. Check the extracted amounts and steps against the original source." = "Lest på denne enheten. Kontroller mengder og fremgangsmåte mot originalen.";
 "Read recipe photos" = "Les oppskriftsbilder";
 "Recently deleted" = "Nylig slettet";
-"Recipe backups" = "Sikkerhetskopier av oppskrifter";
 "Recipe pages" = "Oppskriftssider";
-"Recipes are stored on this device. When online extraction is enabled, imported text and photos are sent to the recipe service. Website imports and saved website images contact their publishers." = "Oppskrifter lagres på denne enheten. Når nettbasert lesing er aktivert, sendes importert tekst og bilder til oppskriftstjenesten. Import fra nettsider og lasting av nettbilder kontakter utgiverne.";
 "Recipes restored." = "Oppskriftene er gjenopprettet.";
 "Restore version from %@" = "Gjenopprett versjonen fra %@";
 "Resume" = "Fortsett";
@@ -950,7 +870,6 @@
 "Enable iCloud sharing" = "Slå på iCloud-deling";
 "Enlarge source photo" = "Forstørr originalbildet";
 "Export full backup" = "Eksporter full sikkerhetskopi";
-"Filter and sort" = "Filtrer og sorter";
 "Freezer" = "Fryser";
 "Full backups" = "Sikkerhetskopi";
 "Half portions" = "Halve porsjoner";
@@ -999,7 +918,6 @@
 "Restore full backup" = "Gjenopprett full sikkerhetskopi";
 "Review iCloud changes" = "Se gjennom iCloud-endringer";
 "Review the shared household before replacing this device's data." = "Se gjennom den delte husstanden før du erstatter dataene på denne enheten.";
-"Share a dated plan as text, or invite household members through iCloud to edit together." = "Del en datert ukeplan som tekst, eller inviter familien via iCloud for å redigere sammen.";
 "Share all items" = "Del alle varer";
 "Share next week" = "Del neste uke";
 "Share recipes, plans, shopping progress and household preferences with invited iCloud users. Everyone can edit. Cooking steps and notification settings stay personal." = "Del oppskrifter, ukeplaner, avkrysninger på handlelisten og familiens preferanser med inviterte iCloud-brukere. Alle kan redigere. Fremdrift i matlagingen og varslingsinnstillinger beholdes på hver enhet.";
@@ -1007,7 +925,6 @@
 "Shared household: %@" = "Delt husstand: %@";
 "Shopping complete" = "Ferdig handlet";
 "Shopping period" = "Handleperiode";
-"Show checked items" = "Vis avkryssede varer";
 "Shuffle %ld remaining dinners" = "Stokk %ld gjenstående middager";
 "Sign in to iCloud in iOS Settings to share a household." = "Logg på iCloud i Innstillinger-appen for å dele med husstanden.";
 "Standard portions" = "Vanlige porsjoner";
@@ -1026,11 +943,9 @@
 "unit.cup" = "kopp";
 "Updated %ld items in the “Meal Shuffler” list in Reminders." = "Oppdaterte %ld varer i «Meal Shuffler»-listen i Påminnelser.";
 "Upper amount (optional)" = "Øvre mengde (valgfritt)";
-"Use online recipe extraction" = "Bruk nettbasert oppskriftslesing";
 "Use portions" = "Bruk porsjoner";
 "Use shared version" = "Bruk den delte versjonen";
 "Uses this person's saved dislikes." = "Bruker personens lagrede matpreferanser.";
-"View recipe" = "Se oppskrift";
 "View recipe: %@" = "Se oppskrift: %@";
 "We avoid %@ %@." = "Vi unngår %@ %@.";
 "We cook %@ %@." = "Vi lager %@ %@.";
@@ -1043,7 +958,6 @@
 "We never cook %@." = "Vi lager aldri %@.";
 "We order takeaway %@." = "Vi bestiller takeaway %@.";
 "Weekly counts measure dinners cooked. Leftovers are counted only by ingredient exclusions." = "Ukentlige antall gjelder middager som lages. Regler om å unngå ingredienser gjelder også rester.";
-"When enabled, recipe text and photos may be sent to the extraction service for recognition. Turn it off to use on-device recognition." = "Når dette er slått på, kan oppskriftstekst og bilder sendes til tjenesten for å bli lest. Slå det av for å lese oppskrifter på enheten.";
 "Zoom" = "Zoom";
 "1 serving" = "1 porsjon";
 "%@ servings" = "%@ porsjoner";
@@ -1083,10 +997,8 @@
 "unit.jar.plural" = "glass";
 "unit.can.plural" = "bokser";
 "unit.pot.plural" = "potter";
-"Every day" = "Hver dag";
 
 /* Review completion: workflow and grammatical copy. */
-"30 minutes or less" = "30 minutter eller mindre";
 "All steps" = "Alle trinn";
 "Change portions or dinner plans" = "Endre porsjoner eller plan";
 "Check amount range" = "Kontroller mengdeintervallet";
@@ -1094,22 +1006,17 @@
 "Check the original servings and total time to save this recipe. You can save a draft and finish later." = "Kontroller antall porsjoner og samlet tidsbruk før du lagrer oppskriften. Du kan lagre et utkast og fortsette senere.";
 "Choose another batch or reduce the portions." = "Velg en annen fryseporsjon eller reduser antall porsjoner.";
 "Choose another dinner for the first day." = "Velg en annen middag den første dagen.";
-"Completed" = "Ferdig";
-"Data" = "Data";
-"Edit item: %@" = "Rediger vare: %@";
 "Everything is already at home" = "Dere har allerede alt hjemme";
 "Freezer batch" = "Fryseporsjon";
 "From the freezer: %@" = "Fra fryseren: %@";
 "Ingredient amounts are scaled. Quantities written inside the method remain as in the original recipe." = "Ingrediensmengdene er tilpasset antall porsjoner. Mengder som står i fremgangsmåten, er fortsatt som i originaloppskriften.";
 "Ingredients for %ld planned dinners" = "Ingredienser til %ld planlagte middager";
 "Ingredients for %ld planned dinner" = "Ingredienser til %ld planlagt middag";
-"Items to show" = "Vis varer";
 "Longest since cooked" = "Lengst siden sist laget";
 "Not enough freezer portions for %@." = "Det er ikke nok porsjoner i fryseren til %@.";
 "Preferences for %@" = "Matpreferanser for %@";
 "quick meals" = "raske retter";
 "Recently updated" = "Nylig oppdatert";
-"Remaining" = "Gjenstår";
 "Remove unused source photos" = "Fjern ubrukte kildebilder";
 "Removed %ld unused photos. Photos used by drafts, history and revisions were kept." = "Fjernet %ld ubrukte bilder. Bilder som brukes i utkast, historikk og tidligere versjoner, ble beholdt.";
 "Repair plan" = "Løs problemer i planen";
@@ -1126,7 +1033,6 @@
 "Unlock a day" = "Lås opp en dag";
 "Use an earlier dinner" = "En tidligere middag";
 "vegetarian meals" = "vegetarretter";
-"We ate this" = "Dette spiste vi";
 "We cook %@ at least once every %ld weeks." = "Vi lager %@ minst én gang hver %ld. uke.";
 "We cook %@ at least once every %ld week." = "Vi lager %@ minst én gang hver %ld. uke.";
 "weekend meals" = "helgeretter";
@@ -1139,14 +1045,8 @@
 "More rule templates" = "Flere regelmaler";
 "Portions needed" = "Porsjoner som trengs";
 "Existing local drafts and captures are kept when restoring a backup." = "Eksisterende lokale utkast og delte oppskrifter beholdes når du gjenoppretter en sikkerhetskopi.";
-"Open recipe" = "Åpne oppskriften";
 "Community sharing is not available yet." = "Deling med et offentlig fellesskap er ikke tilgjengelig ennå.";
 "Invitation code %@ is no longer supported. Ask the household owner for an iCloud invitation." = "Invitasjonskoden %@ støttes ikke lenger. Be eieren av husstanden om en iCloud-invitasjon.";
-"Write a recipe" = "Skriv en oppskrift";
-"Import from a link" = "Importer fra en lenke";
-"Paste recipe text" = "Lim inn oppskriftstekst";
-"Choose recipe photos" = "Velg oppskriftsbilder";
-"Scan recipe pages" = "Skann oppskriftssider";
 "Add recipe" = "Legg til oppskrift";
 "meals containing %@" = "retter med %@";
 "meals labeled “%@”" = "retter merket «%@»";
@@ -1156,15 +1056,11 @@
 "iCloud sharing is unavailable in this unsigned build. Your local household data is still available." = "iCloud-deling er ikke tilgjengelig i denne usignerte versjonen. Du har fortsatt tilgang til lokale data for husstanden.";
 
 /* One reminder a day */
-"At most one reminder a day, whichever is most useful. The dinner reminder tells you what tonight's meal is and follows the plan when you reshuffle a day; with start-cooking timing on, that one arrives instead. When next week is empty you get one nudge to plan it." = "Høyst én påminnelse om dagen, den som er mest nyttig. Middagspåminnelsen forteller hva kveldens rett er og følger planen når du stokker om på en dag; med «tid for å begynne» slått på kommer den i stedet. Når neste uke er tom får du én påminnelse om å planlegge den.";
 
 /* Rules in your own words, sharing between households, the shuffle moment */
 "Healthy" = "Sunn";
 "healthy meals" = "sunne retter";
-"Say it in your own words" = "Si det med dine egne ord";
 "Taco Friday, fish twice a week…" = "Fredagstaco, fisk to ganger i uka…";
-"Days, limits, allergies, day plans and variety all work. Try a suggestion." = "Dager, grenser, allergier, dagsplaner og variasjon fungerer. Prøv et forslag.";
-"Not sure what that means yet. Try one of the suggestions." = "Skjønner ikke helt den ennå. Prøv et av forslagene.";
 "Added: %@" = "Lagt til: %@";
 "%ld of %ld meals match" = "%ld av %ld retter passer";
 "Say which days, for example “on Fridays”." = "Si hvilke dager, for eksempel «på fredager».";
@@ -1222,10 +1118,7 @@
 "Our dinner week" = "Middagsuka vår";
 "%ld rules kept" = "%ld regler fulgt";
 "%ld rule kept" = "%ld regel fulgt";
-"1 of %@ possible weeks" = "1 av %@ mulige uker";
 "Shuffled with Meal Shuffler" = "Stokket med Meal Shuffler";
-"A fresh week" = "En helt ny uke";
-"Send it to the family chat?" = "Sende den til familiechatten?";
 
 "Send" = "Send";
 "Send to a friend" = "Send til en venn";
@@ -1237,7 +1130,6 @@
 
 "Add up to 12 rules at a time. The rest will stay here." = "Legg til opptil 12 regler om gangen. Resten blir stående her.";
 
-"Days, limits, ingredient exclusions, day plans and variety all work. Try a suggestion." = "Dager, grenser, utelatte ingredienser, dagsplaner og variasjon fungerer. Prøv et forslag.";
 
 "%ld active rules" = "%ld aktive regler";
 
@@ -1299,7 +1191,6 @@
 "%ld of %ld rules are on." = "%ld av %ld regler er på.";
 "1 person" = "1 person";
 "30 min or less" = "Maks 30 min";
-"A backup keeps everything, including photos and history. Exporting recipes makes a file another household can import." = "En sikkerhetskopi tar vare på alt, også bilder og historikk. Eksport av oppskrifter lager en fil en annen husstand kan importere.";
 "A cookbook, up to five pages" = "Kokebok, opptil fem sider";
 "A rule is about one food, so %@ was left out. Write it as a rule of its own." = "En regel handler om én matvare, så %@ ble ikke med. Skriv det som en egen regel.";
 "Add a rule" = "Legg til regel";
@@ -1328,7 +1219,6 @@
 "Dislikes %@" = "Liker ikke %@";
 "Dislikes %@ and %ld more" = "Liker ikke %@ og %ld til";
 "Edits the rule" = "Redigerer regelen";
-"Export recipes" = "Eksporter oppskrifter";
 "For %@" = "Til %@";
 "For %ld planned dinners" = "Til %ld planlagte middager";
 "For 1 planned dinner" = "Til 1 planlagt middag";
@@ -1352,7 +1242,6 @@
 "No dinners in your library are affected yet" = "Ingen middager i biblioteket berøres ennå";
 "No tastes saved yet" = "Ingen smaker lagret ennå";
 "Not understood: %@" = "Forsto ikke: %@";
-"Off" = "Av";
 "Only %@" = "Bare %@";
 "open" = "åpen";
 "Open the recipe" = "Åpne oppskriften";
@@ -1377,7 +1266,6 @@
 "Tastes" = "Smak";
 "Tells you what tonight's dinner is, and follows the plan when a day changes. With start-cooking on, it comes when it is time to start instead. The evening before a dinner from the freezer, it says to take it out." = "Sier hva som er til middag i kveld, og følger planen når en dag endres. Med «På tide å begynne å lage mat» slått på kommer varselet i stedet når det er tid for å begynne. Kvelden før en middag fra fryseren minner den deg på å ta den ut.";
 "Tip: in Safari, tap Share and choose Meal Shuffler." = "Tips: I Safari trykker du Del og velger Meal Shuffler.";
-"Used for portions and shopping quantities." = "Brukes til porsjoner og mengder på handlelisten.";
 "Variety" = "Variasjon";
 "Week %ld" = "Uke %ld";
 "What %@ dislikes" = "Det %@ ikke liker";
@@ -1441,7 +1329,6 @@
 "Kids view" = "Barnevisning";
 "Kitchen board" = "Kjøkkenmodus";
 "Together" = "Sammen";
-"The kids view lets a child see the week, vote on dishes and wish for one. Leaving it needs the phone's code. The kitchen board keeps the week on screen on an iPad." = "I barnevisningen kan et barn se uka, stemme på retter og ønske seg én. For å gå ut trengs koden til telefonen. Kjøkkenmodus holder uka på skjermen på en iPad.";
 "Dinner year %@" = "Middagsåret %@";
 "Our dinner year %@" = "Vårt middagsår %@";
 "%ld dinners at home" = "%ld middager hjemme";
@@ -1531,3 +1418,8 @@
 "Keeps %ld dinner off the plan" = "Holder %ld middag unna planen";
 "Likes %ld dish" = "Liker %ld rett";
 "Time not specified · %ld serving" = "Tid ikke oppgitt · %ld porsjon";
+
+/* Review 2026-11: singular forms and wording found in the audit */
+"See the rule" = "Se regelen";
+"%@: only %ld dinner fits the rules, so shuffling repeats it." = "%@: bare %ld middag passer reglene, så stokkingen gjentar den.";
+"Set it below" = "Velg det nedenfor";

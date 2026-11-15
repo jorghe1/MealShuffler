@@ -58,7 +58,7 @@ enum IngredientVocabulary {
         Entry(canonical: "torsk", english: "cod", forms: ["torsk", "torsken", "torskefilet", "skrei", "cod"],
               needles: ["torsk", "skrei", "cod"], category: .fish),
         Entry(canonical: "sei", english: "pollock", forms: ["sei", "seien", "seifilet", "pollock", "saithe", "coalfish"],
-              needles: ["sei", "pollock", "saithe", "coalfish"], category: .fish),
+              needles: ["sei", "seifilet", "seibiff", "pollock", "saithe", "coalfish"], category: .fish),
         Entry(canonical: "hyse", english: "haddock", forms: ["hyse", "hysa", "haddock"], needles: ["hyse", "haddock"], category: .fish),
         Entry(canonical: "ørret", english: "trout", forms: ["orret", "orreten", "trout"], needles: ["orret", "trout"], category: .fish),
         Entry(canonical: "makrell", english: "mackerel", forms: ["makrell", "makrellen", "mackerel"], needles: ["makrell", "mackerel"], category: .fish),
@@ -71,7 +71,7 @@ enum IngredientVocabulary {
               needles: ["reke", "shrimp", "prawn", "scampi", "krabbe", "crab", "hummer", "lobster", "skjell", "mussel",
                         "scallop", "kamskjell", "blaskjell", "osters", "oyster"], category: .fish),
         Entry(canonical: "fiskekaker", english: "fishcakes", forms: ["fiskekake", "fiskekaker", "fiskekakene", "fishcake", "fishcakes"],
-              needles: ["fiskekake", "fishcake", "fiskeboll"], category: .fish),
+              needles: ["fiskekake", "fishcake", "fish cake", "fiskeboll"], category: .fish),
         Entry(canonical: "fiskepinner", english: "fish fingers", forms: ["fiskepinne", "fiskepinner", "fiskepinnene"],
               needles: ["fiskepinne", "fish finger", "fish stick"], category: .fish),
 
@@ -80,9 +80,10 @@ enum IngredientVocabulary {
               needles: ["kjottdeig", "karbonadedeig", "mince", "minced"], category: .meat),
         Entry(canonical: "svinekjøtt", english: "pork", forms: ["svin", "svinekjott", "svinekjottet", "pork", "flesk"],
               needles: ["svin", "bacon", "skinke", "polse", "ribbe", "flesk", "medister", "pork", "ham", "sausage",
-                        "chorizo", "salami", "pancetta", "prosciutto"], category: .meat),
+                        "chorizo", "salami", "pepperoni", "pancetta", "prosciutto"], category: .meat),
         Entry(canonical: "storfe", english: "beef", forms: ["storfe", "storfekjott", "okse", "oksekjott", "biff", "biffen", "beef", "steak"],
-              needles: ["storfe", "okse", "biff", "entrecote", "kjottdeig", "beef", "steak", "minced beef"], category: .meat),
+              needles: ["storfe", "okse", "biff", "entrecote", "kjottdeig", "hamburger", "karbonade", "beef", "steak", "minced beef"],
+              category: .meat),
         Entry(canonical: "bacon", english: "bacon", forms: ["bacon", "baconet"], needles: ["bacon"], category: .meat),
         Entry(canonical: "pølser", english: "sausages", forms: ["polse", "polser", "polsene", "sausage", "sausages", "wiener"],
               needles: ["polse", "sausage", "wiener", "chorizo"], category: .meat),
@@ -106,7 +107,8 @@ enum IngredientVocabulary {
         Entry(canonical: "egg", english: "eggs", forms: ["egg", "eggene", "eggs"], needles: ["egg"], category: nil),
         Entry(canonical: "melk", english: "dairy", forms: ["melk", "melka", "laktose", "meieri", "meieriprodukter", "milk", "lactose", "dairy"],
               needles: ["melk", "milk", "flote", "cream", "smor", "butter", "ost", "cheese", "yoghurt", "yogurt", "romme",
-                        "sour cream", "creme fraiche", "parmesan", "mozzarella", "kesam", "cottage"], category: nil),
+                        "sour cream", "creme fraiche", "parmesan", "mozzarella", "cheddar", "feta", "halloumi", "kesam", "cottage"],
+              category: nil),
         Entry(canonical: "rømme", english: "sour cream", forms: ["romme", "rommen", "romma", "lettromme"],
               needles: ["romme", "sour cream", "creme fraiche"], category: nil),
         Entry(canonical: "fløte", english: "cream", forms: ["flote", "floten", "flota", "matflote", "kremflote", "cream"],
@@ -114,8 +116,8 @@ enum IngredientVocabulary {
         Entry(canonical: "ost", english: "cheese", forms: ["ost", "osten", "cheese"], needles: ["ost", "cheese", "parmesan", "mozzarella",
                                                                               "cheddar", "feta", "halloumi"], category: nil),
         Entry(canonical: "gluten", english: "gluten", forms: ["gluten", "hvete", "wheat"],
-              needles: ["hvete", "wheat", "mel", "flour", "pasta", "spaghetti", "lasagne", "tortilla", "brod", "bread",
-                        "nudler", "noodle", "pita", "bun", "couscous", "bulgur", "panko", "pizzadeig", "pizza dough"],
+              needles: ["hvete", "wheat", "mel", "flour", "pasta", "spaghetti", "spagetti", "lasagne", "tortilla", "brod", "bread",
+                        "nudler", "noodle", "pita", "bun", "buns", "couscous", "bulgur", "panko", "pizzadeig", "pizza dough"],
               category: nil),
         Entry(canonical: "chili", english: "chili", forms: ["chili", "chilli", "chilien"], needles: ["chili", "chilli", "jalapeno", "cayenne",
                                                                                    "sriracha"], category: nil),
@@ -145,7 +147,10 @@ enum IngredientVocabulary {
     /// not a nut, and an oyster ("østers") is not cheese.
     private static let falseFriends: [String: [String]] = [
         "egg": ["eggplant"], "nut": ["nutmeg"], "nott": ["muskatnott"], "ost": ["osters"],
-        "lam": ["lampe"]
+        "lam": ["lampe"],
+        // The bread and the sauce are not the beef; neither is a patty of something else.
+        "hamburger": ["hamburgerbrod", "hamburgerbun", "hamburgerdressing"],
+        "karbonade": ["kyllingkarbonade", "kalkunkarbonade", "fiskekarbonade", "svinekarbonade", "vegetarkarbonade"]
     ]
 
     private static let byForm: [String: Entry] = {
@@ -162,9 +167,20 @@ enum IngredientVocabulary {
     /// The entry a stored rule word belongs to, whatever its spelling.
     static func entry(for typed: String) -> Entry? {
         let folded = TextFolding.fold(typed)
-        if let entry = byForm[folded] { return entry }
-        return entries.first { TextFolding.fold($0.canonical) == folded || TextFolding.fold($0.english) == folded }
+        return byForm[folded] ?? byName[folded]
     }
+
+    /// Entries by their folded canonical and English names. Built once: looking a word up
+    /// used to fold every entry's names again on each miss, per ingredient, per rule, per meal.
+    private static let byName: [String: Entry] = {
+        var index: [String: Entry] = [:]
+        for entry in entries {
+            for name in [TextFolding.fold(entry.canonical), TextFolding.fold(entry.english)] where index[name] == nil {
+                index[name] = entry
+            }
+        }
+        return index
+    }()
 
     /// The word to store for a food typed as `folded`: English if it was typed in English, so
     /// "salmon on Monday" reads back as salmon and "laks på torsdag" as laks.

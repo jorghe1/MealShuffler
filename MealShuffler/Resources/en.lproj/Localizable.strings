@@ -7,7 +7,6 @@
 "%@ exceeds the time available on %@." = "%@ exceeds the time available on %@.";
 "Additional context" = "Additional context";
 "As needed" = "As needed";
-"Attendance controls personal dislikes. Adjust the serving count above for appetites and guests." = "Attendance controls personal dislikes. Adjust the serving count above for appetites and guests.";
 "Avoid these dislikes when present" = "Avoid these dislikes when present";
 "Check the original yield before using scaled shopping quantities." = "Check the original yield before using scaled shopping quantities.";
 "Choose a meal" = "Choose a meal";
@@ -39,9 +38,7 @@
 "Read on this device. Check the extracted amounts and steps against the original source." = "Read on this device. Check the extracted amounts and steps against the original source.";
 "Read recipe photos" = "Read recipe photos";
 "Recently deleted" = "Recently deleted";
-"Recipe backups" = "Recipe backups";
 "Recipe pages" = "Recipe pages";
-"Recipes are stored on this device. When online extraction is enabled, imported text and photos are sent to the recipe service. Website imports and saved website images contact their publishers." = "Recipes are stored on this device. When online extraction is enabled, imported text and photos are sent to the recipe service. Website imports and saved website images contact their publishers.";
 "Recipes restored." = "Recipes restored.";
 "Restore version from %@" = "Restore version from %@";
 "Resume" = "Resume";
@@ -92,7 +89,6 @@
 "Enable iCloud sharing" = "Enable iCloud sharing";
 "Enlarge source photo" = "Enlarge source photo";
 "Export full backup" = "Export full backup";
-"Filter and sort" = "Filter and sort";
 "Freezer" = "Freezer";
 "Full backups" = "Full backups";
 "Half portions" = "Half portions";
@@ -141,7 +137,6 @@
 "Restore full backup" = "Restore full backup";
 "Review iCloud changes" = "Review iCloud changes";
 "Review the shared household before replacing this device's data." = "Review the shared household before replacing this device's data.";
-"Share a dated plan as text, or invite household members through iCloud to edit together." = "Share a dated plan as text, or invite household members through iCloud to edit together.";
 "Share all items" = "Share all items";
 "Share next week" = "Share next week";
 "Share recipes, plans, shopping progress and household preferences with invited iCloud users. Everyone can edit. Cooking steps and notification settings stay personal." = "Share recipes, plans, shopping progress and household preferences with invited iCloud users. Everyone can edit. Cooking steps and notification settings stay personal.";
@@ -149,7 +144,6 @@
 "Shared household: %@" = "Shared household: %@";
 "Shopping complete" = "Shopping complete";
 "Shopping period" = "Shopping period";
-"Show checked items" = "Show checked items";
 "Shuffle %ld remaining dinners" = "Shuffle %ld remaining dinners";
 "Sign in to iCloud in iOS Settings to share a household." = "Sign in to iCloud in iOS Settings to share a household.";
 "Standard portions" = "Standard portions";
@@ -168,11 +162,9 @@
 "unit.cup" = "cup";
 "Updated %ld items in the “Meal Shuffler” list in Reminders." = "Updated %ld items in the “Meal Shuffler” list in Reminders.";
 "Upper amount (optional)" = "Upper amount (optional)";
-"Use online recipe extraction" = "Use online recipe extraction";
 "Use portions" = "Use portions";
 "Use shared version" = "Use shared version";
 "Uses this person's saved dislikes." = "Uses this person's saved dislikes.";
-"View recipe" = "View recipe";
 "View recipe: %@" = "View recipe: %@";
 "We avoid %@ %@." = "We avoid %@ %@.";
 "We cook %@ %@." = "We cook %@ %@.";
@@ -185,7 +177,6 @@
 "We never cook %@." = "We never cook %@.";
 "We order takeaway %@." = "We order takeaway %@.";
 "Weekly counts measure dinners cooked. Leftovers are counted only by ingredient exclusions." = "Weekly counts measure dinners cooked. Leftovers are counted only by ingredient exclusions.";
-"When enabled, recipe text and photos may be sent to the extraction service for recognition. Turn it off to use on-device recognition." = "When enabled, recipe text and photos may be sent to the extraction service for recognition. Turn it off to use on-device recognition.";
 "Zoom" = "Zoom";
 "1 serving" = "1 serving";
 "%@ servings" = "%@ servings";
@@ -233,12 +224,9 @@
 "unit.jar.plural" = "jars";
 "unit.can.plural" = "cans";
 "unit.pot.plural" = "pots";
-"Every day" = "Every day";
 "every day" = "every day";
-"unit.pcs.plural" = "pcs";
 
 /* Review completion: workflow and grammatical copy. */
-"30 minutes or less" = "30 minutes or less";
 "All steps" = "All steps";
 "Change portions or dinner plans" = "Change portions or dinner plans";
 "Check amount range" = "Check amount range";
@@ -246,22 +234,17 @@
 "Check the original servings and total time to save this recipe. You can save a draft and finish later." = "Check the original servings and total time to save this recipe. You can save a draft and finish later.";
 "Choose another batch or reduce the portions." = "Choose another batch or reduce the portions.";
 "Choose another dinner for the first day." = "Choose another dinner for the first day.";
-"Completed" = "Completed";
-"Data" = "Data";
-"Edit item: %@" = "Edit item: %@";
 "Everything is already at home" = "Everything is already at home";
 "Freezer batch" = "Freezer batch";
 "From the freezer: %@" = "From the freezer: %@";
 "Ingredient amounts are scaled. Quantities written inside the method remain as in the original recipe." = "Ingredient amounts are scaled. Quantities written inside the method remain as in the original recipe.";
 "Ingredients for %ld planned dinners" = "Ingredients for %ld planned dinners";
 "Ingredients for %ld planned dinner" = "Ingredients for %ld planned dinner";
-"Items to show" = "Items to show";
 "Longest since cooked" = "Longest since cooked";
 "Not enough freezer portions for %@." = "Not enough freezer portions for %@.";
 "Preferences for %@" = "Preferences for %@";
 "quick meals" = "quick meals";
 "Recently updated" = "Recently updated";
-"Remaining" = "Remaining";
 "Remove unused source photos" = "Remove unused source photos";
 "Removed %ld unused photos. Photos used by drafts, history and revisions were kept." = "Removed %ld unused photos. Photos used by drafts, history and revisions were kept.";
 "Repair plan" = "Repair plan";
@@ -278,7 +261,6 @@
 "Unlock a day" = "Unlock a day";
 "Use an earlier dinner" = "Use an earlier dinner";
 "vegetarian meals" = "vegetarian meals";
-"We ate this" = "We ate this";
 "We cook %@ at least once every %ld weeks." = "We cook %@ at least once every %ld weeks.";
 "We cook %@ at least once every %ld week." = "We cook %@ at least once every %ld week.";
 "weekend meals" = "weekend meals";
@@ -291,17 +273,10 @@
 "More rule templates" = "More rule templates";
 "Portions needed" = "Portions needed";
 "Existing local drafts and captures are kept when restoring a backup." = "Existing local drafts and captures are kept when restoring a backup.";
-"Open recipe" = "Open recipe";
 "Community sharing is not available yet." = "Community sharing is not available yet.";
 "Invitation code %@ is no longer supported. Ask the household owner for an iCloud invitation." = "Invitation code %@ is no longer supported. Ask the household owner for an iCloud invitation.";
-"Write a recipe" = "Write a recipe";
-"Import from a link" = "Import from a link";
-"Paste recipe text" = "Paste recipe text";
-"Choose recipe photos" = "Choose recipe photos";
-"Scan recipe pages" = "Scan recipe pages";
 "Add recipe" = "Add recipe";
 "meals containing %@" = "meals containing %@";
-"meals labelled “%@”" = "meals labelled “%@”";
 "meals %@ dislikes" = "meals %@ dislikes";
 "We do not cook the same dinner twice in one week." = "We do not cook the same dinner twice in one week.";
 "We do not cook the same dinner again within %ld weeks." = "We do not cook the same dinner again within %ld weeks.";
@@ -309,7 +284,6 @@
 
 "Add up to 12 rules at a time. The rest will stay here." = "Add up to 12 rules at a time. The rest will stay here.";
 
-"Days, limits, ingredient exclusions, day plans and variety all work. Try a suggestion." = "Days, limits, ingredient exclusions, day plans and variety all work. Try a suggestion.";
 
 "%ld active rules" = "%ld active rules";
 
@@ -317,6 +291,5 @@
 
 "Share up to 24 recipes at a time. For large recipes, use a smaller collection." = "Share up to 24 recipes at a time. For large recipes, use a smaller collection.";
 
-"This list is too large for Bring! Use Share remaining items instead." = "This list is too large for Bring! Use Share remaining items instead.";
 
 "Notifications are unavailable. Keep this screen open to see when the timer finishes." = "Notifications are unavailable. Keep this screen open to see when the timer finishes.";

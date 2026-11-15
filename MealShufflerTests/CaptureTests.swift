@@ -176,8 +176,8 @@ final class CaptureTests: XCTestCase {
     }
 
     func testRemoteIsOffWhenNoServiceURLIsConfigured() {
-        // The shipped Info.plist deliberately carries an empty string, so the app stays on
-        // its on-device parser until the service is actually deployed.
+        // A bundle without the key (the test bundle here; the app when RECIPE_SERVICE_BASE_URL
+        // is built empty) leaves the app on its on-device parsers.
         let bundle = Bundle(for: type(of: self))
         let configuration = RemoteRecipeExtractor.Configuration.fromBundle(bundle)
         XCTAssertNil(configuration)

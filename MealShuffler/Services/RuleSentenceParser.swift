@@ -458,8 +458,9 @@ enum RuleSentenceParser {
     /// Norwegian glues words together: the day to the dish ("fredagstaco", "tacofredag") and
     /// one food to another ("kyllingsuppe", "fiskesuppe", "kyllinggryte").
     fileprivate static func splitCompound(_ word: String) -> [String]? {
+        // "hamburger" is not ham plus burger.
         guard word.count >= 6, RuleLexicon.weekday(word) == nil, !RuleLexicon.isKnown(word),
-              IngredientVocabulary.entry(forFolded: word) == nil else { return nil }
+              IngredientVocabulary.entry(forFolded: word) == nil, !word.hasPrefix("hamburger") else { return nil }
         for stem in RuleLexicon.compoundDayStems {
             if word.hasPrefix(stem) {
                 let rest = RuleLexicon.lemma(String(word.dropFirst(stem.count)))
@@ -902,7 +903,7 @@ private enum RuleLexicon {
         (tag: .vegetarian, phrases: ["vegetarian", "veggie", "veggies", "meatless", "plant based", "plant - based",
                        "vegan", "vegetar", "vegetarisk", "vegetarmat", "vegetarmiddag", "vego",
                        "plantebasert", "kjottfri", "kjottfritt", "kjottfrie", "vegetarretter", "vegetarrett",
-                       "vegetariske", "grønnsaksmiddag"]),
+                       "vegetariske", "gronnsaksmiddag"]),
         (tag: .meat, phrases: ["red meat", "meat", "meats", "kjott", "rodt kjott", "kjottmiddag", "kjottrett", "kjottet",
                  "kjottretter"]),
         (tag: .pizza, phrases: ["pizza", "pizzas", "pizzaer", "pizzakveld", "pizzadag", "pizzaen"]),
@@ -974,7 +975,7 @@ private enum RuleLexicon {
     static let atLeast = ["at least", "minimum", "no fewer than", "no less than", "not less than", "minst",
                           "i hvert fall", "iallfall", "iallefall"]
     static let below = ["less than", "fewer than", "under", "mindre enn", "faerre enn"]
-    static let above = ["more than", "mer enn", "flere enn", "over enn"]
+    static let above = ["more than", "more often than", "mer enn", "flere enn", "oftere enn", "over enn"]
 
     static let negation = ["never", "no", "not", "dont", "avoid", "without", "skip", "exclude", "free",
                            "aldri", "ingen", "ikke", "uten", "unnga", "unngar", "dropp", "slutt med"]
@@ -1113,6 +1114,10 @@ private enum RuleLexicon {
 
     /// The word a household meant, when it typed an inflected or slightly misspelt food:
     /// "tacoen" → "taco", "suppa" → "suppe", "pizzae" → "pizza". Anything else is left as typed.
+    /// Every word a typo may be corrected to. Built once: it was a union of about three
+    /// hundred strings for every unknown word on every keystroke.
+    private static let correctionCandidates: Set<String> = tagWords.union(IngredientVocabulary.entries.flatMap(\.forms))
+
     static func lemma(_ word: String) -> String {
         guard !isKnown(word), !lexiconWords.contains(word), weekday(word) == nil, IngredientVocabulary.entry(forFolded: word) == nil,
               number(word, allowAmbiguous: true) == nil else { return word }
@@ -1123,7 +1128,7 @@ private enum RuleLexicon {
         // One letter off a known food: "tako", "piza". Only for words long enough to be sure.
         guard word.count >= 4 else { return word }
         var best: String?
-        for candidate in tagWords.union(IngredientVocabulary.entries.flatMap(\.forms))
+        for candidate in correctionCandidates
         where candidate.count >= 4 && candidate.first == word.first && abs(candidate.count - word.count) <= 1 {
             guard editDistance(candidate, word, limit: 1) <= 1 else { continue }
             if best != nil { return word }

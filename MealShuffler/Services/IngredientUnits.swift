@@ -29,7 +29,7 @@ enum IngredientUnits {
         case "flaske", "flasker", "bottle", "bottles": Normalized(quantity: quantity, unit: "bottle")
         case "glass", "jar", "jars": Normalized(quantity: quantity, unit: "jar")
         case "boks", "bokser", "can", "cans", "tin", "tins": Normalized(quantity: quantity, unit: "can")
-        case "pakke", "pakker", "pack", "packs": Normalized(quantity: quantity, unit: "pack")
+        case "pakke", "pakker", "pk", "pack", "packs": Normalized(quantity: quantity, unit: "pack")
         case "potte", "potter", "pot", "pots": Normalized(quantity: quantity, unit: "pot")
         default: Normalized(quantity: quantity, unit: unit.lowercased().trimmingCharacters(in: .whitespacesAndNewlines))
         }

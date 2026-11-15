@@ -95,7 +95,7 @@ npm run check        # tsc --noEmit, then the unit tests
 npm run test:bundle  # run share-page tests against a real local Wrangler bundle
 ```
 
-The 46 tests cover malformed and ambiguous requests, the JSON-only content type, multi-page
+The 49 tests cover malformed and ambiguous requests, the JSON-only content type, multi-page
 forwarding, null amounts, invalid output and output clipping, rate limits and IPv6 /64 keying,
 actual body limits, the address rules, the redirect and size caps, the JSON-LD preference and the
 source fence — the parts that can be got wrong quietly — plus the public pages below: payload

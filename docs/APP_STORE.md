@@ -238,8 +238,8 @@ accurate, but only after the manifest and PRIVACY.md are changed to match.
 ### Why these answers (Apple's definitions)
 
 What actually leaves the phone, from the code: `RemoteRecipeExtractor` sends the recipe source
-plus `X-Install-Id` (`DeviceIdentity.current`, a random UUID minted on first launch and kept in
-the App Group defaults until the app is deleted) to `POST /v1/recipes/extract`. The Worker keys
+plus `X-Install-Id` (`DeviceIdentity.serviceKey`, a random UUID minted the first time it is
+needed and kept in the App Group defaults until the app is deleted) to `POST /v1/recipes/extract`. The Worker keys
 two Cloudflare rate limiters on that ID and on the client IP (IPv6 cut to its /64,
 `rateLimitAddressKey` in `server/src/index.ts`), with 60-second windows, and sends Anthropic the
 recipe content only. `BringExport.listLink` puts the shopping list in the query string of
@@ -282,7 +282,7 @@ recipe content only. `BringExport.listLink` puts the shopping list in the query 
 none, which is correct: neither sends anything.
 
 **Privacy policy URL:** the Worker's `/privacy` (served from [PRIVACY.md](PRIVACY.md) via
-`server/src/info.ts`), or another host if the Worker is not deployed for 0.6.0.
+`server/src/info.ts`). Use the custom domain once the Worker has moved off workers.dev.
 
 ## Business model
 

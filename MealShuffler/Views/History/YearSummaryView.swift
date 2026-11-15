@@ -29,7 +29,7 @@ struct YearSummaryView: View {
                         .shadow(color: .black.opacity(0.12), radius: 16, y: 8)
                         .accessibilityElement(children: .combine)
                     if let picture {
-                        ShareLink(item: picture, preview: SharePreview(L10n.string("Our dinner year %@", String(year)), image: picture)) {
+                        ShareLink(item: picture, preview: SharePreview(String(format: L10n.household("Our dinner year %@"), String(year)), image: picture)) {
                             Label("Share the picture", systemImage: "square.and.arrow.up")
                         }
                         .buttonStyle(.primary)

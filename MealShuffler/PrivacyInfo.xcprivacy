@@ -79,8 +79,8 @@
             </array>
         </dict>
         <dict>
-            <!-- Written in the shared container when a photo is shared in and read back by
-                 the app on next launch. -->
+            <!-- The app's own files in its container: recovery copies and daily backups are
+                 ordered and pruned by date (DeviceBackup, RecipeLibraryStorage). -->
             <key>NSPrivacyAccessedAPIType</key>
             <string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
             <key>NSPrivacyAccessedAPITypeReasons</key>

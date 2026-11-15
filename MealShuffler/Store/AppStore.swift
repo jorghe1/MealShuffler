@@ -118,8 +118,12 @@ final class AppStore {
     ///
     /// Resolution lives in `MealCatalog` so the widget resolves the library identically.
     var meals: [Meal] {
+        // Read the tracked source even on a cache hit. The cache itself is not observed, so a
+        // view that only ever saw it warm registered no dependency and never learned that
+        // recipes were imported, merged or restored.
+        let custom = customMeals
         if let mealsCache { return mealsCache }
-        let resolved = MealCatalog.resolve(custom: customMeals)
+        let resolved = MealCatalog.resolve(custom: custom)
         mealsCache = resolved
         return resolved
     }
@@ -217,9 +221,6 @@ final class AppStore {
 
     // MARK: - Week rollover
 
-    /// Moves the calendar on. A finished week is archived, next week's plan is promoted if one
-    /// was prepared, and otherwise the current plan is re-anchored so it stops claiming to be
-    /// a week that has already passed.
     /// Picks up anything the share extension left behind. Called when the app becomes
     /// active, because that is the only moment the extension's work becomes visible.
     func refreshPendingCaptures() {
@@ -232,6 +233,9 @@ final class AppStore {
         pendingCaptures.removeAll { $0.id == capture.id }
     }
 
+    /// Moves the calendar on. A finished week is archived, next week's plan is promoted if one
+    /// was prepared, and otherwise the current plan is re-anchored so it stops claiming to be
+    /// a week that has already passed.
     func rollOverIfNeeded(now: Date = .now, calendar: Calendar = .current) {
         let currentWeekStart = WeekAnchor.startOfWeek(containing: now, calendar: calendar)
         // The stored week is an instant: midnight Monday where it was planned. Flying west
@@ -253,10 +257,12 @@ final class AppStore {
                 .prefix(AppStore.archiveLimit))
         }
 
-        if let prepared = nextWeekPlan, prepared.startDate == currentWeekStart {
+        // The same tolerance as the current week above. An exact match threw a prepared week
+        // away, hand-picked dinners and all, when the time zone had changed since it was made.
+        if let prepared = nextWeekPlan, WeekAnchor.isSameWeek(prepared.startDate, currentWeekStart) {
             dayContexts = nextWeekContexts
             nextWeekContexts = [:]
-            plan = prepared
+            plan = prepared.anchored(to: currentWeekStart)
             nextWeekPlan = nil
         } else {
             nextWeekContexts = [:]
@@ -436,6 +442,8 @@ final class AppStore {
         hasher.combine(groceryReminderHour)
         hasher.combine(dayContexts)
         hasher.combine(nextWeekContexts)
+        // The widget and the reminders name who cooks.
+        hasher.combine(household.members)
         // Cooked days show a tick on the widget.
         hasher.combine(feedbackEvents.filter { $0.kind == .cooked }.count)
         return hasher.finalize()
@@ -472,6 +480,11 @@ final class AppStore {
     /// so a background caller can wait for it before telling iOS it is done.
     @discardableResult
     func refreshRemindersAndWidget() -> Task<Void, Never>? {
+        // The widget reads the file. A week that just turned on return to the foreground is
+        // still waiting in the debounced save, so write it first, as `init` does: reloading
+        // before the write showed the old week, and the write that followed matched the
+        // signature recorded here and skipped the reload.
+        if pendingSave != nil { flushPendingWrites() }
         refreshBackgroundSurfaces(force: true)
         return reminderTask
     }
@@ -486,6 +499,9 @@ final class AppStore {
 
     /// Everything the plan calls for and anything typed in, before anything is set aside.
     private var builtGroceryItems: [GroceryItem] {
+        // Touch everything the list is built from before the cache answers, for the same
+        // reason as `meals`: a cache hit must still register what the view depends on.
+        _ = plan; _ = nextWeekPlan; _ = archivedWeeks; _ = manualGroceryItems; _ = customMeals; _ = householdTools
         if let groceryCache { return groceryCache }
         let built = GroceryListBuilder.build(plan: shoppingPlan, meals: meals, manualItems: manualGroceryItems)
         groceryCache = built
@@ -1210,11 +1226,6 @@ final class AppStore {
         reconcileGroceryChecks()
     }
 
-    func toggleRule(_ rule: PlanningRule) {
-        guard let index = rules.firstIndex(where: { $0.id == rule.id }) else { return }
-        setRule(rule, enabled: !rules[index].isEnabled)
-    }
-
     /// Takes the value rather than flipping the current one, so a duplicate send from a
     /// SwiftUI toggle cannot leave the switch and the model disagreeing.
     func setRule(_ rule: PlanningRule, enabled: Bool) {
@@ -1281,6 +1292,8 @@ final class AppStore {
     func impossibility(of rule: PlanningRule, alongside others: [PlanningRule]) -> String? {
         let required = others.filter { $0.isEnabled && $0.strength == .required && ($0.repeatEveryWeeks ?? 1) == 1 }
         let library = meals
+        // Built once: assembling it walks every member and day, and it was read per meal.
+        let match = matchContext
 
         switch rule.constraint {
         case .requiredOn(let scope, let matcher):
@@ -1288,16 +1301,16 @@ final class AppStore {
                 switch other.constraint {
                 case .requiredOn(let otherScope, let otherMatcher) where otherMatcher != matcher:
                     guard !scope.days().isDisjoint(with: otherScope.days()) else { continue }
-                    if !library.contains(where: { matcher.matches($0, context: matchContext) && otherMatcher.matches($0, context: matchContext) }) {
+                    if !library.contains(where: { matcher.matches($0, context: match) && otherMatcher.matches($0, context: match) }) {
                         return L10n.string("No dinner in your library is both %@ and %@.",
-                                           matcher.sentenceLabel(meals: library, context: matchContext),
-                                           otherMatcher.sentenceLabel(meals: library, context: matchContext))
+                                           matcher.sentenceLabel(meals: library, context: match),
+                                           otherMatcher.sentenceLabel(meals: library, context: match))
                     }
                 case .maximumPrepTime(let otherScope, let minutes):
                     guard !scope.days().isDisjoint(with: otherScope.days()) else { continue }
-                    if !library.contains(where: { matcher.matches($0, context: matchContext) && $0.prepMinutes > 0 && $0.prepMinutes <= minutes }) {
+                    if !library.contains(where: { matcher.matches($0, context: match) && $0.prepMinutes > 0 && $0.prepMinutes <= minutes }) {
                         return L10n.string("None of your %@ is ready in %ld minutes.",
-                                           matcher.sentenceLabel(meals: library, context: matchContext), minutes)
+                                           matcher.sentenceLabel(meals: library, context: match), minutes)
                     }
                 default:
                     continue
@@ -1307,9 +1320,9 @@ final class AppStore {
             for other in required {
                 guard case .requiredOn(let otherScope, let matcher) = other.constraint,
                       !scope.days().isDisjoint(with: otherScope.days()) else { continue }
-                if !library.contains(where: { matcher.matches($0, context: matchContext) && $0.prepMinutes > 0 && $0.prepMinutes <= minutes }) {
+                if !library.contains(where: { matcher.matches($0, context: match) && $0.prepMinutes > 0 && $0.prepMinutes <= minutes }) {
                     return L10n.string("None of your %@ is ready in %ld minutes.",
-                                       matcher.sentenceLabel(meals: library, context: matchContext), minutes)
+                                       matcher.sentenceLabel(meals: library, context: match), minutes)
                 }
             }
         case .minimumPerWeek(.tag(let tag), let count) where Self.proteins.contains(tag):
@@ -1420,11 +1433,17 @@ final class AppStore {
             consumeFreezerBatch(batch.id, portions: item.effectiveServings)
         }
         appendFeedback(MealFeedbackEvent(mealID: meal.id, kind: .cooked, weekday: day, plannedDate: date, recipeSnapshot: meal))
-        actionNotice = L10n.string("Dinner marked as cooked.")
+        // A toast, not an alert: it went as asked. The alert also collided with the photo sheet
+        // that follows, and greeted the next launch after a tap in the widget or a notification.
+        confirmation = L10n.string("Dinner marked as cooked.")
     }
 
     func isCompleted(on day: Weekday) -> Bool {
-        feedbackEvents.contains { $0.kind == .cooked && $0.plannedDate.map { Calendar.current.isDate($0, inSameDayAs: plan.date(for: day)) } == true }
+        // The day's date once, not once per event: this runs several times per row over up
+        // to two thousand events.
+        let calendar = Calendar.current
+        let target = plan.date(for: day, calendar: calendar)
+        return feedbackEvents.contains { $0.kind == .cooked && $0.plannedDate.map { calendar.isDate($0, inSameDayAs: target) } == true }
     }
 
     func clearCompletion(on day: Weekday) {
@@ -1501,11 +1520,6 @@ final class AppStore {
             refreshConflicts()
             return true
         } catch { persistenceError = error.localizedDescription; return false }
-    }
-
-    func deleteCustomMeals(at offsets: IndexSet, from visibleMeals: [Meal]) {
-        let ids = Set(offsets.compactMap { visibleMeals.indices.contains($0) ? visibleMeals[$0].id : nil })
-        removeMeals(ids)
     }
 
     func deleteMeal(_ meal: Meal) {
@@ -1677,22 +1691,24 @@ final class AppStore {
         case .meal: break
         }
         guard let mealID = item.mealID, let meal = meal(id: mealID) else { return nil }
+        let match = matchContext
         let matching = rules.filter { rule in
             guard rule.isActive(inWeek: plan.startDate) else { return false }
             switch rule.constraint {
             case .requiredOn(let scope, let matcher):
-                return scope.covers(day) && matcher.matches(meal, context: matchContext)
+                return scope.covers(day) && matcher.matches(meal, context: match)
             case .maximumPrepTime(let scope, let minutes):
-                return scope.covers(day) && meal.prepMinutes <= minutes
+                // An unknown time (0) does not meet a limit anywhere else; do not credit it here.
+                return scope.covers(day) && meal.prepMinutes > 0 && meal.prepMinutes <= minutes
             case .requiredEvery(_, let matcher):
-                return matcher.matches(meal, context: matchContext)
+                return matcher.matches(meal, context: match)
             default: return false
             }
         }
         if let rule = matching.first {
             return L10n.string(
                 "Chosen because the rule “%@” applies on this day.",
-                rule.summary(meals: meals, context: matchContext)
+                rule.summary(meals: meals, context: match)
             )
         }
         if context(for: day).maximumPrepMinutes != nil {
@@ -2039,7 +2055,8 @@ final class AppStore {
             save()
             throw error
         }
-        refreshPendingCaptures(); refreshBackgroundSurfaces(force: true)
+        // The widget's shopping count and cooked ticks come from the summary, not the file.
+        refreshPendingCaptures(); publishWidgetSummary(); refreshBackgroundSurfaces(force: true)
     }
 
     @discardableResult

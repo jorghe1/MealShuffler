@@ -20,7 +20,7 @@ entry points and startup with sharing both enabled and disabled.
 
 1. In the Apple Developer account, associate the `no.mealshuffler.app` app ID with CloudKit container `iCloud.no.mealshuffler`. Keep the existing `group.no.mealshuffler.shared` App Group on the app and both extensions.
 2. Enable iCloud/CloudKit for the app target and regenerate signing profiles. The checked-in app entitlement lists the container and CloudKit service; `Info.plist` includes `CKSharingSupported`.
-3. Generate the project with `xcodegen generate`, choose the development team, and build the app, widget and share extension. The optional manual **iOS validation** GitHub workflow builds unsigned simulator targets and runs XCTest; it does not validate device entitlements.
+3. Generate the project with `xcodegen generate`, choose the development team, and build the app, widget and share extension. The **iOS validation** GitHub workflow builds unsigned simulator targets and runs XCTest; it does not validate device entitlements.
 4. Exercise sharing in the development CloudKit environment. The app creates a private custom zone named `MealShufflerHousehold`. The root is record type `Household`, record name `household`, field `state` (Asset). Source images are `RecipeImage` records with field `image` (Asset), a parent reference to the root and content-derived record names. A standard `CKShare` grants invited participants read/write access. No public permission is enabled.
 5. Verify the schema in CloudKit Console and deploy the record schema to production before testing through TestFlight. Do not add public database access or a custom account/token service. TestFlight uses production CloudKit.
 

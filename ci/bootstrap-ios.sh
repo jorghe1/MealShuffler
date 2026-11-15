@@ -13,6 +13,8 @@ fi
 
 plutil -lint MealShuffler/Info.plist
 plutil -lint MealShuffler/PrivacyInfo.xcprivacy
+plutil -lint MealShufflerWidget/PrivacyInfo.xcprivacy
+plutil -lint MealShufflerShare/PrivacyInfo.xcprivacy
 python3 ci/validate-localizations.py
 python3 ci/check-localized-format.py
 python3 ci/check-swift-structure.py

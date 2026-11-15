@@ -22,10 +22,13 @@ struct PlanConflictView: View {
                             Button("Edit rule") { editingRule = rule }
                             if rule.supportsPreference { Button("Make rule preferred") { store.setRuleStrength(.preferred, ruleID: rule.id) } }
                         }
-                        Menu("Unlock a day") {
-                            ForEach(days) { day in
-                                let locked = nextWeek ? store.nextWeekPlan?[day]?.isLocked == true : store.plan[day]?.isLocked == true
-                                if locked { Button(day.name) { if nextWeek { store.toggleNextWeekLock(day: day) } else { store.toggleLock(day: day) } } }
+                        // Not offered when nothing is locked: the submenu used to open empty.
+                        let lockedDays = days.filter { nextWeek ? store.nextWeekPlan?[$0]?.isLocked == true : store.plan[$0]?.isLocked == true }
+                        if !lockedDays.isEmpty {
+                            Menu("Unlock a day") {
+                                ForEach(lockedDays) { day in
+                                    Button(day.name) { if nextWeek { store.toggleNextWeekLock(day: day) } else { store.toggleLock(day: day) } }
+                                }
                             }
                         }
                     }.buttonStyle(.bordered)

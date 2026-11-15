@@ -132,7 +132,8 @@ struct MealLibraryView: View {
     }
 
     private var hasExtraFilters: Bool {
-        collection != nil || customLabel != nil || reviewOnly || sortOrder != 0
+        // Only what the filter menu holds. Sorting has its own control and is not a filter.
+        collection != nil || customLabel != nil || reviewOnly
     }
 
     var body: some View {
@@ -862,30 +863,6 @@ private struct PhotoRecipeImportView: View {
     }
 }
 
-private struct ActionChip: View {
-    let title: String
-    let symbol: String
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol).actionChip()
-        }
-    }
-}
-
-private extension View {
-    /// A tinted pill that performs an action, as opposed to `chipStyle` which shows a
-    /// selection. Shared so the picker and the buttons beside it cannot drift.
-    func actionChip() -> some View {
-        font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(AppTheme.accentSoft)
-            .foregroundStyle(AppTheme.accent)
-            .clipShape(Capsule())
-    }
-}
-
 private struct RecipeLinkImportView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var urlText = ""
@@ -901,6 +878,11 @@ private struct RecipeLinkImportView: View {
                     TextField("https://…", text: $urlText)
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
+                        .autocorrectionDisabled()
+                        .submitLabel(.go)
+                        .onSubmit {
+                            if !isLoading, !urlText.isEmpty { importTask = Task { await importURL() } }
+                        }
                     Text("We read the standard format used by most recipe sites. You can always review the content before saving.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -928,7 +910,14 @@ private struct RecipeLinkImportView: View {
     }
 
     private func importURL() async {
-        guard let url = URL(string: urlText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+        // "matprat.no/oppskrifter/…" as people type and paste it: the importer only takes https.
+        var text = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.lowercased().hasPrefix("http://") {
+            text = "https://" + text.dropFirst("http://".count)
+        } else if !text.contains("://") {
+            text = "https://" + text
+        }
+        guard let url = URL(string: text), url.host != nil else {
             errorMessage = RecipeImportError.invalidURL.localizedDescription
             return
         }

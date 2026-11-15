@@ -27,7 +27,7 @@ struct MealHistoryView: View {
             }
             .sorted { lhs, rhs in
                 switch (lhs.lastCooked, rhs.lastCooked) {
-                case (nil, nil): return lhs.meal.name < rhs.meal.name
+                case (nil, nil): return lhs.meal.name.localizedStandardCompare(rhs.meal.name) == .orderedAscending
                 case (nil, _): return true
                 case (_, nil): return false
                 case (let left?, let right?): return left < right
@@ -100,10 +100,8 @@ struct MealHistoryView: View {
                         rotationRow(entry)
                     }
                     .buttonStyle(.plain)
-                    HStack {
-                        Button { store.toggleFavorite(entry.meal) } label: { Image(systemName: store.favoriteMealIDs.contains(entry.meal.id) ? "heart.fill" : "heart").iconButtonFrame() }.accessibilityLabel("Family favorite")
-                        Menu("Plan for a day") { ForEach(Weekday.ordered()) { day in Button(day.name) { store.setMeal(entry.meal, on: day) } } }
-                    }
+                    // On the dish itself, where the footer says to long-press. It used to sit on
+                    // the row of controls underneath.
                     .contextMenu {
                         Menu {
                             ForEach(Weekday.ordered()) { day in
@@ -113,6 +111,13 @@ struct MealHistoryView: View {
                             Label("Plan for a day", systemImage: "calendar.badge.plus")
                         }
                     }
+                    HStack {
+                        Button { store.toggleFavorite(entry.meal) } label: { Image(systemName: store.favoriteMealIDs.contains(entry.meal.id) ? "heart.fill" : "heart").iconButtonFrame() }.accessibilityLabel("Family favorite")
+                        Menu("Plan for a day") { ForEach(Weekday.ordered()) { day in Button(day.name) { store.setMeal(entry.meal, on: day) } } }
+                    }
+                    // Two controls in one list row: without this a tap anywhere on the row
+                    // fires the first of them.
+                    .buttonStyle(.borderless)
                 }
             } header: {
                 Text("Due a turn")
@@ -129,7 +134,10 @@ struct MealHistoryView: View {
                                     Button { selectedMeal = meal } label: {
                                         VStack(alignment: .leading) { Text(archive.plan.date(for: item.day), format: .dateTime.weekday(.wide).day().month()); Text(meal.name) }
                                     }
-                                } else { Text(item.kind == .away ? L10n.string("No dinner at home") : item.kind == .takeaway ? L10n.string("Takeaway") : L10n.string("Not planned")) }
+                                } else {
+                                    // The week's own wording, so leftovers are not "Not planned".
+                                    Text(DayRow.title(for: item, meal: nil))
+                                }
                             }
                         }.navigationTitle(WeekAnchor.label(forWeekStarting: archive.startDate))
                     }
@@ -163,9 +171,10 @@ struct MealHistoryView: View {
             }
         }
         .sheet(item: $selectedMeal) { MealDetailView(meal: $0) }
+        .scrollContentBackground(.hidden).appBackground()
         .navigationTitle("History")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Clear history?", isPresented: $showingClear) {
+        .confirmationDialog("Clear history?", isPresented: $showingClear, titleVisibility: .visible) {
             Button("Clear", role: .destructive) { store.clearHistory() }
             Button("Cancel", role: .cancel) {}
         }

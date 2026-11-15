@@ -99,6 +99,29 @@ export async function readCapped(response: Response, limit: number): Promise<Uin
   return buffer;
 }
 
+/** The named entities recipe pages actually use: markup, Norwegian letters, fractions, degrees. */
+const NAMED_ENTITIES = new Map<string, string>(Object.entries({
+  nbsp: " ", amp: "&", quot: '"', apos: "'", lt: "<", gt: ">",
+  aring: "å", Aring: "Å", oslash: "ø", Oslash: "Ø", aelig: "æ", AElig: "Æ",
+  eacute: "é", Eacute: "É", egrave: "è", ouml: "ö", Ouml: "Ö", auml: "ä", Auml: "Ä", uuml: "ü",
+  frac12: "½", frac14: "¼", frac34: "¾", deg: "°", ndash: "–", mdash: "—", times: "×",
+}));
+
+/**
+ * One entity, decoded once. Each match is replaced in a single pass, so `&amp;lt;` stays the
+ * text `&lt;` instead of being decoded a second time into `<`. Unknown names are left as
+ * written.
+ */
+function decodeEntity(match: string, body: string): string {
+  if (body[0] !== "#") return NAMED_ENTITIES.get(body) ?? NAMED_ENTITIES.get(body.toLowerCase()) ?? match;
+  const hex = body[1] === "x" || body[1] === "X";
+  const code = parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10);
+  if (code === 160) return " ";
+  // Control characters, lone surrogates and out-of-range values are not text.
+  if (!(code >= 32 && code <= 0x10ffff) || (code >= 0xd800 && code <= 0xdfff)) return " ";
+  return String.fromCodePoint(code);
+}
+
 /** Strips scripts, styles and tags. The model reads far fewer tokens from text than markup,
  *  and the parts of a page that matter survive the strip. */
 export function htmlToText(html: string): string {
@@ -107,12 +130,7 @@ export function htmlToText(html: string): string {
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
     .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
     .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
+    .replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z][a-z0-9]{1,7});/gi, decodeEntity)
     .replace(/[ \t\r\f\v]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -250,7 +268,8 @@ export async function fetchPage(target: string): Promise<{ text: string; image: 
 
   // Honour the declared charset: Norwegian food sites still serve ISO-8859-1, where a
   // UTF-8 decode silently produces replacement characters.
-  const charset = /charset=([^;]+)/i.exec(contentType)?.[1]?.trim() ?? "utf-8";
+  // The value may be quoted (`charset="iso-8859-1"`), which TextDecoder rejects as a label.
+  const charset = /charset\s*=\s*["']?([^;"'\s]+)/i.exec(contentType)?.[1] ?? "utf-8";
   let html: string;
   try {
     html = new TextDecoder(charset).decode(bytes);

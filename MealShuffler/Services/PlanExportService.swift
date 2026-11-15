@@ -27,7 +27,10 @@ enum PlanTextExporter {
         aisleOrder.compactMap { aisle in
             let aisleItems = items.filter { $0.aisle == aisle }
             guard !aisleItems.isEmpty else { return nil }
-            return ([aisle.name.uppercased()] + aisleItems.map { "• \($0.name) – \($0.quantityText)" }).joined(separator: "\n")
+            // An item typed in without an amount is just its name, not "Melk – ".
+            return ([aisle.name.uppercased()] + aisleItems.map {
+                $0.quantityText.isEmpty ? "• \($0.name)" : "• \($0.name) – \($0.quantityText)"
+            }).joined(separator: "\n")
         }.joined(separator: "\n\n")
     }
 }
@@ -62,7 +65,7 @@ struct RemindersExportService {
             let reminder = existing.first(where: { $0.url == url }) ?? EKReminder(eventStore: eventStore)
             reminder.calendar = calendar
             reminder.url = url
-            reminder.title = "\(item.name) – \(item.quantityText)"
+            reminder.title = item.quantityText.isEmpty ? item.name : "\(item.name) – \(item.quantityText)"
             reminder.notes = item.mealNames.isEmpty ? nil : L10n.string("For: %@", item.mealNames.sorted().joined(separator: ", "))
             try eventStore.save(reminder, commit: false)
         }

@@ -5,12 +5,13 @@ import Foundation
 /// Bring imports from a URL it fetches and parses itself: a page carrying schema.org recipe
 /// markup, or a `.json` file in its own import format. Its documented integrations -- the
 /// button on recipe sites, and the app-to-app deeplink -- are both that same shape, and
-/// neither takes a plain list of items. So the week's aggregated shopping list, scaled to the
-/// diners and with staples and what is already at home taken out, is not something Bring can
-/// be handed; sending it would mean publishing it at a public URL for Bring to come and read,
-/// which is a much larger decision than a menu item. What can be sent is a dinner the
-/// household imported from a link: Bring re-reads that page and adds its ingredients, exactly
-/// as its own button does on Norwegian recipe sites.
+/// neither takes a plain list of items. So there are two routes. A dinner the household
+/// imported from a link is sent as that link (`deeplink(for:)`): Bring re-reads the page and
+/// adds its ingredients, exactly as its own button does on Norwegian recipe sites. The week's
+/// aggregated shopping list, scaled to the diners and with staples and what is already at home
+/// taken out, has no page of its own, so it goes through the recipe service (`listLink`),
+/// which answers a URL carrying the list with that list as recipe markup. The list then
+/// passes through the service and Bring's servers, which is why the app asks first.
 ///
 /// The app-to-app variant additionally asks for a hashed advertising identifier. It is not
 /// used here: it is an ad-attribution field, it would drag in App Tracking Transparency, and

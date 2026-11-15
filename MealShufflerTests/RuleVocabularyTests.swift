@@ -155,6 +155,18 @@ final class RuleVocabularyTests: XCTestCase {
             RuleConstraint.dinnerMode(day: .day(.friday), mode: .away).contradicts(fishTuesday),
             "Tuesday and Friday do not overlap"
         )
+        // A rule over several days still holds on the days that are cooked: the two
+        // suggestion chips "Healthy on weekdays" and "Leftovers on Wednesday" go together.
+        XCTAssertFalse(
+            RuleConstraint.dinnerMode(day: .day(.wednesday), mode: .leftovers)
+                .contradicts(.requiredOn(day: .weekdays, matcher: .tag(.healthy))),
+            "Wednesday is one of five weekdays, not all of them"
+        )
+        XCTAssertTrue(
+            RuleConstraint.dinnerMode(day: .weekend, mode: .away)
+                .contradicts(.requiredOn(day: .day(.saturday), matcher: .tag(.pizza))),
+            "Pizza on a Saturday nobody is home can never be served"
+        )
         XCTAssertFalse(
             RuleConstraint.dinnerMode(day: .day(.tuesday), mode: .cook).contradicts(fishTuesday),
             "Cooking is what a required dinner needs"

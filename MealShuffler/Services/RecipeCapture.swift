@@ -12,8 +12,6 @@ enum RecipeCapture {
         return RemoteRecipeExtractor.Configuration.fromBundle()
     }
 
-    static var isRemoteAvailable: Bool { remoteConfiguration != nil }
-
     /// Links: try the on-device schema.org parser, then the service.
     static var urlExtractor: any RecipeExtractor {
         guard let configuration = remoteConfiguration else { return RecipeImportService() }

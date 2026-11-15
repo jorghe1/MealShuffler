@@ -13,10 +13,10 @@ third-party dependencies. `MARKETING_VERSION` is 0.7.1.
 | Target | Type | Bundle id | Compiles |
 | --- | --- | --- | --- |
 | `MealShuffler` | app | `no.mealshuffler.app` | All of `MealShuffler/`, plus `PrivacyInfo.xcprivacy` as a resource. Embeds both extensions. |
-| `MealShufflerWidget` | WidgetKit extension | `no.mealshuffler.app.widget` | `MealShufflerWidget/` plus, from the app: `Models/`, `Data/`, `Localization/`, `Theme/`, `Resources/`, `App/AppGroup.swift`, `Services/AppStateRepository.swift`, `Services/IngredientUnits.swift`, `Services/PlannedDinnerReader.swift`. Own privacy manifest. |
-| `MealShufflerShare` | share extension | `no.mealshuffler.app.share` | `MealShufflerShare/` plus the same shared set as the widget, and `Services/RecipeInbox.swift`. Accepts one web URL, text, or one image. Own privacy manifest. |
-| `MealShufflerTests` | unit tests | `no.mealshuffler.tests` | `MealShufflerTests/` (about 250 XCTest methods), hosted by the app. Run by the `MealShuffler` scheme. |
-| `MealShufflerUITests` | UI tests | `no.mealshuffler.uitests` | `MealShufflerUITests/`: smoke flows through onboarding, the week and every tab, with a screenshot at each main screen. Own scheme `MealShufflerUITests`, kept out of the `MealShuffler` scheme so a flaky UI test never blocks a TestFlight build. Being added in phase 5. |
+| `MealShufflerWidget` | WidgetKit extension | `no.mealshuffler.app.widget` | `MealShufflerWidget/` plus, from the app: `Models/`, `Data/`, `Localization/`, `Theme/`, `Resources/`, `Shared/`, `App/AppGroup.swift`, `Services/AppStateRepository.swift`, `Services/StateMigrations.swift`, `Services/IngredientUnits.swift`, `Services/PlannedDinnerReader.swift`. Own privacy manifest. |
+| `MealShufflerShare` | share extension | `no.mealshuffler.app.share` | `MealShufflerShare/` plus the same shared set as the widget (without `Shared/`), and `Services/RecipeInbox.swift`. Accepts one web URL, text, or one image. Own privacy manifest. |
+| `MealShufflerTests` | unit tests | `no.mealshuffler.tests` | `MealShufflerTests/` (about 340 XCTest methods), hosted by the app. Run by the `MealShuffler` scheme. |
+| `MealShufflerUITests` | UI tests | `no.mealshuffler.uitests` | `MealShufflerUITests/`: smoke flows through onboarding, the week and every tab, with a screenshot at each main screen. Own scheme `MealShufflerUITests`, kept out of the `MealShuffler` scheme so a flaky UI test never blocks a TestFlight build. |
 
 The extensions compile the model layer and the repository only — never the store, the
 generator or the views, which would pull SwiftUI app code, Vision and PhotosUI into an
@@ -24,13 +24,16 @@ extension. Anything an extension needs must live in one of the shared paths abov
 type in an extension build usually means a file is missing from that target's list in
 `project.yml`.
 
-`TARGETED_DEVICE_FAMILY` is `"1"` (iPhone) in `project.yml` today. The iPad kitchen board
-needs it widened to `"1,2"`; check `project.yml` before relying on either.
+`TARGETED_DEVICE_FAMILY` is `"1,2"` (iPhone and iPad) for the app and both extensions; the
+iPad is the kitchen board. The UI test target stays iPhone-only.
 
 Build settings that reach the app through `Info.plist`:
 
-- `RECIPE_SERVICE_BASE_URL` → `RecipeServiceBaseURL`. Empty by default; the app then never
-  calls the Worker.
+- `RECIPE_SERVICE_BASE_URL` → `RecipeServiceBaseURL`. Points at the deployed Worker since
+  0.7.1. Left empty, the app never calls the Worker and hides what depends on it (online
+  recipe reading, "Send the list to Bring!", `https://` share links).
+- `APP_STORE_URL` → `AppStoreURL`. Empty until the App Store record exists; the share card
+  then leaves out its QR code and link.
 - `CODE_SIGNING_ALLOWED` → `CloudKitSigningAllowed`. Unsigned builds keep CloudKit off.
 
 Shared identifiers: App Group `group.no.mealshuffler.shared`, CloudKit container
@@ -42,16 +45,20 @@ Shared identifiers: App Group `group.no.mealshuffler.shared`, CloudKit container
 ```
 MealShuffler/
   App/           entry point, AppDelegate, AppRouter + AppStoreHost, BackgroundRefresh,
-                 AppGroup, FeatureFlags, DinnerIntents (Siri "What's for dinner")
+                 AppGroup, FeatureFlags, DinnerIntents (Siri "What's for dinner"),
+                 UITestSupport (launch arguments the UI smoke tests use)
+  Shared/        compiled into the app and the widget: MarkDinnerCookedIntent (the widget's
+                 "We cooked this" button) and CookingTimerAttributes (the Live Activity)
   Models/        Codable value types: Meal, WeeklyPlan, PlanningRule, Household,
                  HouseholdTools, MealFeedback, Weekday, WeekAnchor, IngredientVocabulary,
                  WidgetSummary, Community
   Data/          SampleMeals (the 40 built-in dinners)
   Services/      planning, reminders, import, sharing, persistence, export (no SwiftUI views,
                  except DeviceBackupView and CloudSharingView which live beside their services)
-  Store/         AppStore.swift: the single observable store
+  Store/         AppStore.swift: the single observable store (AppStore+Family.swift holds
+                 the who-cooks, kids-view and wishes part)
   Views/         Planner/ Meals/ Grocery/ Family/ Rules/ Settings/ Onboarding/ History/
-                 Community/ Components/, plus RootView
+                 Kids/ Board/ Community/ Components/, plus RootView
   Theme/         AppTheme (tokens, button styles, modifiers), Haptics
   Localization/  L10n
   Resources/     en.lproj, nb.lproj, Assets.xcassets
@@ -164,13 +171,13 @@ reminder service also schedules the plain new-week reminder as a fallback.
   touches `AppStore`. The timeline has an entry at every midnight until the week turns, then
   reloads. `WidgetSummary` (Models) carries what the widget cannot compute itself — remaining
   shopping items and a preview, and days marked cooked — which the app writes into App Group
-  defaults after saving (being wired up in phase 4). `WidgetActionInbox` is where a widget button leaves "cooked" notes for the app to
-  record, because the widget must not write `state.json` itself. Widget families, interactive
-  buttons and lock-screen widgets are being extended in phases 4–5; see the code for the
-  current set.
+  defaults after saving. `WidgetActionInbox` is where a widget button leaves "cooked" notes
+  for the app to record, because the widget must not write `state.json` itself. There are
+  small, medium and large Home Screen widgets and three Lock Screen families, plus the cooking
+  timer's Live Activity (`CookingTimerLiveActivity.swift`).
 - **Share extension** (`MealShufflerShare/ShareViewController.swift`). Captures the shared
-  URL, text or image into `RecipeInbox` (App Group defaults plus image files under
-  `RecipeInbox/`) and returns immediately. It does not extract or save a meal: share
+  URL, text or image into `RecipeInbox` (one JSON file per capture under `RecipeInbox/` in
+  the App Group container, images under `SharedRecipeImages/`) and returns immediately. It does not extract or save a meal: share
   extensions have tight time and memory limits, and two processes writing the state file lose
   data. The app turns captures into drafts on next open (`refreshPendingCaptures`).
 - **Siri / Shortcuts** (`App/DinnerIntents.swift`). `WhatIsForDinnerIntent` answers from
@@ -195,8 +202,9 @@ Every path ends in the recipe editor with a draft marked for review.
   requests, per-install and per-IP rate limits, a daily model-call budget in a Durable Object
   (`MODEL_BUDGET`, `DAILY_MODEL_CALL_LIMIT`), and SSRF checks on every redirect hop. It stores
   nothing and logs only route, status and duration. It also serves the share landing pages
-  (`/s/rules`, `/s/recipes`), `/v1/bring/list` for Bring!, and `/privacy` and `/support`. Not
-  deployed yet. Details in [server/README.md](../server/README.md).
+  (`/s/rules`, `/s/recipes`), `/v1/bring/list` for Bring!, and `/privacy` and `/support`.
+  Deployed since 12 October 2026 (workers.dev for now) and running Haiku 5.5. Details in
+  [server/README.md](../server/README.md).
 
 ## Sharing between households
 
@@ -237,10 +245,10 @@ replaced by per-entity sync in the next release. Setup and the acceptance test a
   `ci/bootstrap-ios.sh` runs them all, lints the plists, then runs XcodeGen.
 - **GitHub Actions**: `checks.yml` runs the Python checks and plist lint on every push and
   PR, plus the server's `npm ci`, typecheck, tests and bundled share-page test.
-  `ios-validation.yml` runs on pull requests to `main`, pushes to `main` and on demand (macOS
-  minutes cost money): unsigned simulator build and XCTest, plus an informational
-  `ui-smoke` job (`MealShufflerUITests` scheme, allowed to fail) that uploads screenshots.
-  Check the workflow file for the current triggers; it is being changed in phase 5.
+  `ios-validation.yml` runs on pull requests to `main`, pushes to `main` and `claude/**`, and
+  on demand (macOS minutes cost money): unsigned simulator build and XCTest, plus an
+  informational `ui-smoke` job (`MealShufflerUITests` scheme, allowed to fail) that uploads
+  screenshots.
 - **Codemagic** ([CODEMAGIC.md](CODEMAGIC.md), `codemagic.yaml`): no workflow triggers
   itself (there is no GitHub → Codemagic webhook). `ios-smoke` (unsigned build and tests) is
   started by hand. `ios-testflight` signs all three bundles and uploads to TestFlight; it is
@@ -267,7 +275,8 @@ Deferred to the next ("network") release. Reasons and prerequisites are in
   [ADR 0001](adr/0001-entity-sync-and-store-split.md).
 - App Clip and universal links (AASA) so share links open the app or a clip directly.
 - Worker hardening for real traffic: App Attest, per-install quotas, KV caching of
-  extractions, and a model evaluation set.
+  extractions, and cookbook photos in the model evaluation set (`server/eval/` has text
+  recipes only).
 - Anonymous cooking statistics.
 - Shareable rule packs.
 - A public community (needs identity and moderation first).

@@ -83,6 +83,16 @@ test("htmlToText drops scripts and styles rather than reading them", () => {
   assert.match(text, /Godt & enkelt/);
 });
 
+test("htmlToText decodes each entity once, including Norwegian letters and fractions", () => {
+  assert.equal(htmlToText("<p>R&oslash;mme, 2&nbsp;dl &amp; &frac12; l&#248;k</p>"), "Rømme, 2 dl & ½ løk");
+  assert.equal(htmlToText("Sm&#xF8;r p&aring; &Aring;lesund-vis, 200&deg;"), "Smør på Ålesund-vis, 200°");
+  // An escaped entity is text, not a second entity: `&amp;lt;` reads `&lt;`, never `<`.
+  assert.equal(htmlToText("skriv &amp;lt;b&amp;gt;"), "skriv &lt;b&gt;");
+  // Unknown names, object property names and non-text code points are not decoded into anything odd.
+  assert.equal(htmlToText("&unknown; &valueOf; &toString;"), "&unknown; &valueOf; &toString;");
+  assert.equal(htmlToText("a&#0;b&#xD800;c"), "a b c");
+});
+
 test("hero image must be https and public", () => {
   const base = "https://matprat.no/oppskrift";
   assert.equal(

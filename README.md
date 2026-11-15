@@ -21,7 +21,8 @@ Hva som er levert, hva som kommer i neste versjon og hva som venter, står samle
 - [docs/PRIVACY.md](docs/PRIVACY.md) — personvernerklæringen (norsk og engelsk).
 - [docs/CODEMAGIC.md](docs/CODEMAGIC.md) — byggene i Codemagic og TestFlight.
 - [docs/IPHONE_TESTING.md](docs/IPHONE_TESTING.md) — første test på fysisk iPhone.
-- [docs/ICLOUD_SHARING.md](docs/ICLOUD_SHARING.md) — iCloud-deling (av i 0.6.0).
+- [docs/ICLOUD_SHARING.md](docs/ICLOUD_SHARING.md) — iCloud-deling (slått av bak
+  `FeatureFlags.householdSyncEnabled`).
 - [docs/history/](docs/history/) — daterte gjennomganger og statusrapporter.
 
 ## Dette er med
@@ -190,11 +191,13 @@ make open
 Velg en iPhone-simulator og kjør `MealShuffler`-scheme. Testene ligger i
 `MealShufflerTests`.
 
-Oppskriftstjenesten er avslått som standard. Skal den brukes, settes
-`RECIPE_SERVICE_BASE_URL` i `project.yml` — eller per build:
+Oppskriftstjenesten er satt i builden fra 0.7.1 (`RECIPE_SERVICE_BASE_URL` i `project.yml`),
+men lesing av oppskrifter på nett er fortsatt av til husstanden slår det på i innstillingene.
+En annen adresse, eller ingen, kan gis per build:
 
 ```sh
 xcodebuild ... RECIPE_SERVICE_BASE_URL=https://your-worker.workers.dev
+xcodebuild ... RECIPE_SERVICE_BASE_URL=      # bare appens egne parsere
 ```
 
 Prosjektet har også Codemagic-workflows for usignert simulator-test og signert
@@ -246,7 +249,7 @@ byttet ut. Nå går begge gjennom én skrivetrakt i `AppStore`.
 
 ## Sjekker
 
-`ci/` inneholder fem rene Python-sjekker som kjører før xcodegen, og som også
+`ci/` inneholder seks rene Python-sjekker som kjører før xcodegen, og som også
 kjører gratis på Linux i GitHub Actions:
 
 ```sh
@@ -255,9 +258,10 @@ python3 ci/check-localized-format.py    # argumenter mot formatstrenger
 python3 ci/check-swift-structure.py     # klammebalanse, døde symboler, duplikater
 python3 ci/check-store-api.py           # visningenes bruk av AppStore
 python3 ci/check-swift-call-labels.py   # argumentnavn mot funksjonen som kalles
+python3 ci/sync-theme-colors.py --check # fargene i asset-katalogen mot AppTheme
 ```
 
-Den siste finnes fordi et endret parameternavn er en toleddet endring, og ledd
+Sjekken av argumentnavn finnes fordi et endret parameternavn er en toleddet endring, og ledd
 to er lett å glemme: to kall satt igjen med `context:` etter at parameteren het
 `dayContext:`, noe ingen av de andre sjekkene kunne se, og som først falt på
 byggemaskinen.

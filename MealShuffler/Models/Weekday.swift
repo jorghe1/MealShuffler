@@ -36,11 +36,4 @@ enum Weekday: String, CaseIterable, Codable, Identifiable, Hashable {
         case .sunday: L10n.string("on Sundays")
         }
     }
-
-    /// The next day in the locale's week, or nil on the last day.
-    var next: Weekday? {
-        let ordered = Weekday.ordered()
-        guard let index = ordered.firstIndex(of: self), index < ordered.count - 1 else { return nil }
-        return ordered[index + 1]
-    }
 }

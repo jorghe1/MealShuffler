@@ -289,10 +289,13 @@ extension RuleConstraint {
         case (.dinnerMode(let scopeA, let modeA), .dinnerMode(let scopeB, let modeB)):
             return modeA != modeB && !scopeA.days().isDisjoint(with: scopeB.days())
 
-        // A dinner required on a day nobody is eating at home.
+        // A dinner required only on days nobody is cooking. A rule that also covers other
+        // days is fine: "healthy on weekdays" holds alongside "leftovers on Wednesday", because
+        // the generator applies a required dinner to cooking days only. Overlap alone used to
+        // refuse that pair.
         case (.dinnerMode(let scopeA, let mode), .requiredOn(let scopeB, _)),
              (.requiredOn(let scopeB, _), .dinnerMode(let scopeA, let mode)):
-            return mode != .cook && !scopeA.days().isDisjoint(with: scopeB.days())
+            return mode != .cook && scopeB.days().isSubset(of: scopeA.days())
 
         default:
             return false

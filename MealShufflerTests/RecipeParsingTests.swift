@@ -200,6 +200,43 @@ final class RecipeParsingTests: XCTestCase {
         XCTAssertEqual(draft.name, "Fiskegrateng")
     }
 
+    // MARK: - Durations, yields and JSON-LD as pages really write them
+
+    func testDurationsAreReadFromTheTimePartOnly() {
+        XCTAssertEqual(RecipeImportService.parseDuration("PT35M"), 35)
+        XCTAssertEqual(RecipeImportService.parseDuration("PT1H30M"), 90)
+        XCTAssertEqual(RecipeImportService.parseDuration("P0Y0M0DT0H35M0.000S"), 35, "The 0M before the T is months")
+        XCTAssertEqual(RecipeImportService.parseDuration("P1DT2H"), 1560)
+        XCTAssertEqual(RecipeImportService.parseDuration("pt20m"), 20)
+        XCTAssertEqual(RecipeImportService.parseDuration(nil), 0)
+    }
+
+    func testServingsAreReadFromNumbersTextAndLists() {
+        XCTAssertEqual(RecipeImportService.parseServings(4), 4)
+        XCTAssertEqual(RecipeImportService.parseServings("4 porsjoner"), 4)
+        XCTAssertEqual(RecipeImportService.parseServings(["4", "4 porsjoner"]), 4)
+        let mixed: [Any] = [4, "4 porsjoner"]
+        XCTAssertEqual(RecipeImportService.parseServings(mixed), 4)
+        XCTAssertEqual(RecipeImportService.parseServings(nil), 0)
+    }
+
+    /// A script element is not entity-decoded, so `&quot;` inside a JSON string is six
+    /// characters of text. Decoding it first turned the block into invalid JSON.
+    func testEntitiesInsideJSONLDDoNotBreakIt() throws {
+        let html = """
+        <script type="application/ld+json">{"@type":"Recipe","name":"Mormors &quot;beste&quot; kake","recipeIngredient":["1 egg"]}</script>
+        """
+        let recipe = try XCTUnwrap(RecipeImportService.extractRecipeObject(from: html))
+        XCTAssertEqual(RecipeImportService.parseIngredients(recipe["recipeIngredient"]), ["1 egg"])
+    }
+
+    func testAnApproximateAmountIsStillAnAmount() throws {
+        let parsed = try XCTUnwrap(IngredientParser.parse("ca. 500 g kjøttdeig"))
+        XCTAssertEqual(parsed.quantity, 500)
+        XCTAssertEqual(parsed.unit, "g")
+        XCTAssertEqual(parsed.name, "Kjøttdeig")
+    }
+
     /// A recipe spread over two pages keeps its order across them.
     func testPagesKeepTheirOrderWhenStitched() {
         typealias Line = RecipeOCRService.RecognisedLine

@@ -36,7 +36,8 @@ enum L10n {
         "%ld active rules": (0, "%ld active rule"),
         "Keeps %ld dinners off the plan": (0, "Keeps %ld dinner off the plan"),
         "Likes %ld dishes": (0, "Likes %ld dish"),
-        "Time not specified · %ld servings": (0, "Time not specified · %ld serving")
+        "Time not specified · %ld servings": (0, "Time not specified · %ld serving"),
+        "%@: only %ld dinners fit the rules, so shuffling repeats them.": (1, "%@: only %ld dinner fits the rules, so shuffling repeats it.")
     ]
     private static let soloHousehold = OSAllocatedUnfairLock(initialState: false)
 

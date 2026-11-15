@@ -148,7 +148,11 @@ struct GroceryListView: View {
             AisleOrderView().environment(store)
         }
         .sheet(isPresented: $showingStaples) {
-            NavigationStack { PantryStaplesView().environment(store) }
+            NavigationStack {
+                PantryStaplesView().environment(store)
+                    // Swiping down was the only way out.
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingStaples = false } } }
+            }
         }
         .sheet(isPresented: $showingAddItem) {
             AddGroceryItemView(prefilledName: quickItem) { name, quantity, unit, aisle in
@@ -287,7 +291,7 @@ struct GroceryListView: View {
     private var emptyState: some View {
         VStack(spacing: AppTheme.Space.s) {
             Image(systemName: "cart").font(.largeTitle).foregroundStyle(AppTheme.accent)
-            Text(store.stockedItems.isEmpty ? L10n.string("Nothing to buy yet") : L10n.string("Everything is already at home"))
+            Text(store.stockedItems.isEmpty ? L10n.string("Nothing to buy yet") : L10n.household("Everything is already at home"))
                 .font(.headline).foregroundStyle(AppTheme.ink)
             Text("Plan some dinners and the ingredients show up here, sorted by aisle.")
                 .font(.subheadline).foregroundStyle(AppTheme.muted).multilineTextAlignment(.center)
@@ -400,7 +404,10 @@ private struct AddGroceryItemView: View {
         self.existing = existing; self.add = add
         let name = existing?.name ?? prefilledName
         _name = State(initialValue: name)
-        _amount = State(initialValue: existing?.quantity.map { String($0) } ?? "")
+        // "2", not "2.0", and with the locale's decimal mark.
+        _amount = State(initialValue: existing?.quantity.map {
+            $0.formatted(.number.grouping(.never).precision(.fractionLength(0...3)))
+        } ?? "")
         _unit = State(initialValue: existing?.unit ?? "")
         _aisle = State(initialValue: existing?.aisle ?? (name.isEmpty ? .pantry : IngredientParser.inferAisle(from: name)))
     }

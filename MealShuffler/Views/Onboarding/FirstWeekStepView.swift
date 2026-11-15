@@ -181,7 +181,7 @@ private struct FirstWeekRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(day.name.uppercased())
                     .font(.caption2.bold()).tracking(0.7).foregroundStyle(AppTheme.accent)
-                Text(title).font(.headline).foregroundStyle(AppTheme.ink).lineLimit(1)
+                Text(title).font(.headline).foregroundStyle(AppTheme.ink).lineLimit(2)
             }
             Spacer(minLength: 0)
             if let minutes {

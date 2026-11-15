@@ -220,7 +220,10 @@ struct RuleComposer: View {
     }
 
     private func matchCount(_ matcher: MealMatcher) -> Int {
-        store.meals.filter { matcher.matches($0, context: store.matchContext) }.count
+        // Built once, not per meal: the context is assembled from every member and day each
+        // time it is read, and this runs for every reading on every keystroke.
+        let context = store.matchContext
+        return store.meals.filter { matcher.matches($0, context: context) }.count
     }
 
     /// Why a rule cannot be added as it stands, if it cannot.

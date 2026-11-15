@@ -134,8 +134,22 @@ final class ReminderVolumeTests: XCTestCase {
     func testAShoppingDayWithNothingToShopForSaysNothing() {
         var schedule = makeSchedule(dinner: false, grocery: true, groceryWeekday: .saturday)
         schedule.plan = WeeklyPlan(startDate: weekStart, meals: [])
-        let picked = chosen(schedule)
-        XCTAssertTrue(picked.allSatisfy { DinnerReminderService.content(for: $0, schedule: schedule, calendar: calendar) == nil })
+        XCTAssertTrue(chosen(schedule).isEmpty)
+    }
+
+    /// A shopping day with nothing left to buy has no text. It used to lead its day anyway,
+    /// which dropped that day's dinner reminder and the nudge about next week with it.
+    func testAnEmptyShoppingDayDoesNotSilenceTheRestOfTheDay() throws {
+        var schedule = makeSchedule(grocery: true, groceryWeekday: .sunday)
+        var sunday = try XCTUnwrap(schedule.plan[.sunday])
+        sunday.kind = .takeaway
+        sunday.mealID = nil
+        schedule.plan[.sunday] = sunday
+        let sundayDate = schedule.plan.date(for: .sunday, calendar: calendar)
+        let lead = try XCTUnwrap(chosen(schedule).first { calendar.isDate($0.fireDate, inSameDayAs: sundayDate) })
+        XCTAssertEqual(lead.kind, .dinner, "Takeaway night is still announced")
+        XCTAssertTrue(lead.mentionsEmptyNextWeek, "And the nudge about next week still rides on it")
+        XCTAssertNotNil(DinnerReminderService.content(for: lead, schedule: schedule, calendar: calendar))
     }
 
     /// Takeaway and leftovers have nothing for "We cooked this" to record.

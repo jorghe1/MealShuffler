@@ -149,10 +149,15 @@ private struct TasteSwipeView: View {
 
             .disabled(isAdvancing)
             HStack {
-                Button("Neutral") { choose(.neutral) }.disabled(isAdvancing)
+                Button { choose(.neutral) } label: {
+                    Text("Neutral").frame(minHeight: AppTheme.tapTarget).contentShape(Rectangle())
+                }
+                .disabled(isAdvancing)
                 Spacer()
-                Button("Skip remaining") { guard !isAdvancing else { return }; isAdvancing = true; finished() }
-                    .accessibilityIdentifier("onboarding.skipRemaining")
+                Button { guard !isAdvancing else { return }; isAdvancing = true; finished() } label: {
+                    Text("Skip remaining").frame(minHeight: AppTheme.tapTarget).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("onboarding.skipRemaining")
             }.padding(.horizontal, 24)
 
             // One mis-swipe used to be permanent, on a screen whose entire purpose is
@@ -162,6 +167,8 @@ private struct TasteSwipeView: View {
             } label: {
                 Label("Back", systemImage: "arrow.uturn.backward")
                     .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: AppTheme.tapTarget)
+                    .contentShape(Rectangle())
             }
             .disabled(index == 0 || isAdvancing)
             .opacity(index == 0 ? 0 : 1)
@@ -197,7 +204,10 @@ private struct TasteSwipeView: View {
         isAdvancing = true
         let direction: CGFloat = preference == .liked ? 1 : -1
         store.setPreference(preference, for: deck[index])
-        withAnimation(reduceMotion ? nil : .easeIn(duration: 0.16)) { offset.width = direction * 520 }
+        // Neutral leaves downwards. Sent left it wore the "No thanks" stamp on the way out.
+        withAnimation(reduceMotion ? nil : .easeIn(duration: 0.16)) {
+            if preference == .neutral { offset.height = 520 } else { offset.width = direction * 520 }
+        }
 
         transitionTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 180))

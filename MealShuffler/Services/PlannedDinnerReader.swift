@@ -99,7 +99,8 @@ struct PlannedDinnerReader {
                               emoji: "🍽️", prepMinutes: nil, isCooking: false)
             }
             return Dinner(day: day, date: date, title: meal.name,
-                          emoji: meal.emoji, prepMinutes: meal.prepMinutes, isCooking: true,
+                          // 0 means "time not specified", not "0 min" on the widget and from Siri.
+                          emoji: meal.emoji, prepMinutes: meal.prepMinutes > 0 ? meal.prepMinutes : nil, isCooking: true,
                           mealID: meal.id)
         }
     }

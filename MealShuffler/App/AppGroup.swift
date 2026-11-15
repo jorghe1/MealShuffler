@@ -15,10 +15,4 @@ enum AppGroup {
     static var defaults: UserDefaults {
         UserDefaults(suiteName: identifier) ?? .standard
     }
-
-    /// True when the shared container is actually available. Extensions rely on it; the app
-    /// only degrades to a private container.
-    static var isAvailable: Bool {
-        UserDefaults(suiteName: identifier) != nil
-    }
 }

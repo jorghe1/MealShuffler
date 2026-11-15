@@ -37,7 +37,10 @@ struct FamilyView: View {
                     RulesView()
                 } label: {
                     Label(
-                        store.rules.isEmpty ? L10n.string("Write your first rule") : L10n.string("All %ld rules", store.rules.count),
+                        // "All 1 rules" is not a sentence in either language.
+                        store.rules.isEmpty ? L10n.string("Write your first rule")
+                            : store.rules.count == 1 ? L10n.string("See the rule")
+                            : L10n.string("All %ld rules", store.rules.count),
                         systemImage: "list.bullet"
                     )
                     .foregroundStyle(AppTheme.accent)
@@ -46,7 +49,7 @@ struct FamilyView: View {
             } header: {
                 Text("House rules")
             } footer: {
-                if !store.rules.isEmpty {
+                if store.rules.count > 1 {
                     Text(L10n.string("%ld of %ld rules are on.", enabledRules.count, store.rules.count))
                 }
             }
@@ -137,6 +140,8 @@ struct FamilyView: View {
                     }
                 }
                 .accessibilityIdentifier("family.member.\(memberIndex(member))")
+                // The store never removes the owner; do not offer a swipe that does nothing.
+                .deleteDisabled(member.role == .owner)
             }
             .onDelete(perform: store.removeHouseholdMembers)
             Button { showingAddMember = true } label: {
@@ -302,7 +307,8 @@ struct MemberAvatar: View {
     var body: some View {
         Text(String(member.displayName.prefix(1)).uppercased())
             .font(.system(size: size * 0.42, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
+            // Not plain white: the category colours are light in dark mode.
+            .foregroundStyle(AppTheme.onAccent)
             .frame(width: size, height: size)
             .background(Self.colors[index % Self.colors.count])
             .clipShape(Circle())
@@ -336,7 +342,7 @@ struct MemberTasteView: View {
                     let outcome = store.addRule(PlanningRule(title: L10n.string("What %@ dislikes", member.displayName),
                         constraint: .excludedOn(day: .everyDay, matcher: .dislikedBy(memberID: member.id))))
                     switch outcome {
-                    case .added: store.actionNotice = L10n.string("Rule added.")
+                    case .added: store.confirmation = L10n.string("Rule added.")
                     case .duplicate(let title): store.actionNotice = L10n.string("This rule already exists: %@", title)
                     case .contradiction(let title): store.actionNotice = L10n.string("This conflicts with: %@", title)
                     case .impossible(let reason): store.actionNotice = reason

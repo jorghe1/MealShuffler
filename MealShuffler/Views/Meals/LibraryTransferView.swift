@@ -98,13 +98,25 @@ struct LibraryTransferView: View {
                 }
                 Text("Includes your recipes, customizations and source photos. Keep the file somewhere safe.")
             }
-            Section("Recently deleted") {
+            Section {
                 ForEach(store.deletedRecipes) { meal in
-                    Button(meal.name) {
+                    // A plain name gave no hint that a tap brings the recipe back.
+                    Button {
                         var restored = meal; restored.deletedAt = nil
                         _ = store.saveMeal(restored)
+                    } label: {
+                        HStack(spacing: AppTheme.Space.m) {
+                            Text(meal.name).foregroundStyle(AppTheme.ink)
+                            Spacer(minLength: AppTheme.Space.s)
+                            Image(systemName: "arrow.uturn.backward").foregroundStyle(AppTheme.accent)
+                        }
                     }
+                    .accessibilityLabel(L10n.string("Restore %@", meal.name))
                 }
+            } header: {
+                Text("Recently deleted")
+            } footer: {
+                if !store.deletedRecipes.isEmpty { Text("Tap a recipe to restore it.") }
             }
             if let message { Text(message) }
         }

@@ -24,6 +24,12 @@ enum AppTheme {
     static let onAccent = dynamic(light: (1.00, 1.00, 1.00), dark: (0.05, 0.10, 0.07))
     static let destructive = dynamic(light: (0.78, 0.22, 0.20), dark: (0.95, 0.48, 0.44))
 
+    /// Swipe-action backgrounds. Fixed rather than adaptive: the system always draws a swipe
+    /// action's label in white, and the dark-appearance `accent` and `muted` are light enough
+    /// to lose it. Both are dark enough for white text in either appearance.
+    static let swipeAction = Color(red: 0.12, green: 0.42, blue: 0.28)
+    static let swipeActionNeutral = Color(red: 0.39, green: 0.42, blue: 0.36)
+
     // MARK: - Category palette
     //
     // Five hues for "what kind of food is this", used by the week composition bar. Kept
@@ -54,8 +60,6 @@ enum AppTheme {
 
     /// The smallest a tappable control may be.
     static let tapTarget: CGFloat = 44
-    /// The one prominent circular action per screen.
-    static let primaryAction: CGFloat = 54
     /// Emoji tile on a full-width row.
     static let emojiTile: CGFloat = 56
     /// Emoji tile on a compact row.
@@ -190,18 +194,16 @@ struct SecondaryButtonStyle: ButtonStyle {
 
 /// A round icon-only action on a card or in a header, at the minimum tap size.
 struct IconButtonStyle: ButtonStyle {
-    var prominent = false
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.semibold))
             .frame(width: AppTheme.tapTarget, height: AppTheme.tapTarget)
-            .background(prominent ? AppTheme.accent : AppTheme.raised)
-            .foregroundStyle(prominent ? AppTheme.onAccent : AppTheme.ink)
+            .background(AppTheme.raised)
+            .foregroundStyle(AppTheme.ink)
             .clipShape(Circle())
             // In light mode `raised` and a card's `surface` are both white, so on a card the
             // button had no edge at all. A hairline gives it one without a new colour.
-            .overlay(Circle().stroke(prominent ? Color.clear : AppTheme.muted.opacity(0.22), lineWidth: 1))
+            .overlay(Circle().stroke(AppTheme.muted.opacity(0.22), lineWidth: 1))
             .contentShape(Circle())
             .opacity(configuration.isPressed ? 0.75 : 1)
     }

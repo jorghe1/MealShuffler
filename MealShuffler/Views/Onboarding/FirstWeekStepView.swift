@@ -19,15 +19,18 @@ struct FirstWeekStepView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
-                    Stepper(L10n.string("%ld people at dinner", store.householdSize), value: Binding(get: { store.householdSize }, set: { store.setHouseholdSize($0) }), in: 1...20)
+                    Stepper(L10n.string("%ld at dinner", store.householdSize), value: Binding(get: { store.householdSize }, set: { store.setHouseholdSize($0) }), in: 1...20)
 
                     ForEach(Weekday.ordered()) { day in
                         if let item = store.plan[day] {
+                            let meal = item.freezerBatch?.recipe ?? item.mealID.flatMap { store.meal(id: $0) }
+                            // The week's own wording and symbols, so a freezer day reads the same
+                            // here as on the Week tab.
                             FirstWeekRow(
                                 day: day,
-                                title: title(for: item),
-                                emoji: emoji(for: item),
-                                meal: item.kind == .meal ? item.mealID.flatMap { store.meal(id: $0) } : nil,
+                                title: DayRow.title(for: item, meal: meal),
+                                emoji: DayRow.fallbackSymbol(for: item, meal: meal),
+                                meal: item.kind == .meal ? meal : nil,
                                 minutes: item.mealID.flatMap { store.meal(id: $0)?.prepMinutes }
                             )
                         }
@@ -69,7 +72,7 @@ struct FirstWeekStepView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(L10n.household("Here's your week"))
-                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                .font(AppTheme.Typography.display)
                 .foregroundStyle(AppTheme.ink)
             Text(L10n.household("Built from what you liked. Nothing is fixed — change any of it later."))
                 .foregroundStyle(AppTheme.muted).lineSpacing(3)
@@ -100,6 +103,27 @@ struct FirstWeekStepView: View {
                     Text("One notification a day, at a time you choose.")
                         .font(.caption).foregroundStyle(AppTheme.muted)
                 }
+            }
+            // The card promises a time the household chooses, so the choice is here too.
+            // The label is drawn beside it: outside a form a menu picker shows only its value.
+            if store.dinnerReminderEnabled {
+                HStack {
+                    Label("Reminder time", systemImage: "clock")
+                        .font(.subheadline).foregroundStyle(AppTheme.ink)
+                    Spacer(minLength: AppTheme.Space.s)
+                    Picker("Reminder time", selection: Binding(
+                        get: { store.dinnerReminderHour },
+                        set: { store.setDinnerReminderHour($0) }
+                    )) {
+                        ForEach(HourOption.all, id: \.self) { hour in
+                            Text(HourOption.label(hour)).tag(hour)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .tint(AppTheme.accent)
+                }
+                .frame(minHeight: AppTheme.tapTarget)
             }
             if remindersDeclined {
                 Text("Notifications are off for Meal Shuffler. You can turn them on later in Settings.")
@@ -147,25 +171,6 @@ struct FirstWeekStepView: View {
         .mealCard()
     }
 
-    private func title(for item: PlannedMeal) -> String {
-        let meal = item.mealID.flatMap { store.meal(id: $0) }
-        switch item.kind {
-        case .away: return L10n.string("No dinner at home")
-        case .takeaway: return L10n.string("Takeaway")
-        case .leftovers: return meal.map { L10n.string("Leftovers: %@", $0.name) } ?? L10n.string("Leftovers")
-        case .meal: return meal?.name ?? L10n.string("Not planned")
-        }
-    }
-
-    private func emoji(for item: PlannedMeal) -> String {
-        if let meal = item.mealID.flatMap({ store.meal(id: $0) }) { return meal.emoji }
-        switch item.kind {
-        case .away: return "🏃"
-        case .takeaway: return "🥡"
-        case .leftovers: return "♻️"
-        case .meal: return "🍽️"
-        }
-    }
 }
 
 private struct FirstWeekRow: View {
@@ -179,8 +184,7 @@ private struct FirstWeekRow: View {
         HStack(spacing: 12) {
             MealThumbnail(meal: meal, fallbackEmoji: emoji, size: AppTheme.emojiTileCompact)
             VStack(alignment: .leading, spacing: 2) {
-                Text(day.name.uppercased())
-                    .font(.caption2.bold()).tracking(0.7).foregroundStyle(AppTheme.accent)
+                Text(day.name).eyebrowStyle()
                 Text(title).font(.headline).foregroundStyle(AppTheme.ink).lineLimit(2)
             }
             Spacer(minLength: 0)

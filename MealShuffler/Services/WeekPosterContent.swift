@@ -14,7 +14,9 @@ struct WeekPosterContent: Equatable {
         /// The household's own words for the rule that decided this day, when one did.
         let badge: String?
         let tags: Set<MealTag>
-        let imageURL: URL?
+        /// The dish's own name on a day something is cooked, for the drawing; empty on the
+        /// other days, which keep their symbol as they do in the app.
+        var dishName: String = ""
 
         var id: Weekday { day }
     }
@@ -53,23 +55,23 @@ struct WeekPosterContent: Equatable {
         let active = rules.filter { $0.isActive(inWeek: plan.startDate) }
         let days = Weekday.ordered().map { day -> Day in
             guard let item = plan[day] else {
-                return Day(day: day, emoji: "·", title: L10n.string("Not planned"), badge: nil, tags: [], imageURL: nil)
+                return Day(day: day, emoji: "·", title: L10n.string("Not planned"), badge: nil, tags: [])
             }
             let meal = item.freezerBatch?.recipe ?? item.mealID.flatMap { id in meals.first { $0.id == id } }
             let badge = Self.badge(for: day, item: item, meal: meal, rules: active, context: context)
             switch item.kind {
             case .away:
-                return Day(day: day, emoji: "🏃", title: L10n.string("No dinner at home"), badge: badge, tags: [], imageURL: nil)
+                return Day(day: day, emoji: "🏃", title: L10n.string("No dinner at home"), badge: badge, tags: [])
             case .takeaway:
-                return Day(day: day, emoji: "🥡", title: L10n.string("Takeaway"), badge: badge, tags: [], imageURL: nil)
+                return Day(day: day, emoji: "🥡", title: L10n.string("Takeaway"), badge: badge, tags: [])
             case .leftovers:
                 let title = meal.map { L10n.string("Leftovers: %@", $0.name) } ?? L10n.string("Leftovers")
-                return Day(day: day, emoji: "♻️", title: title, badge: badge, tags: [], imageURL: nil)
+                return Day(day: day, emoji: "♻️", title: title, badge: badge, tags: [])
             case .meal:
                 guard let meal else {
-                    return Day(day: day, emoji: "·", title: L10n.string("Not planned"), badge: nil, tags: [], imageURL: nil)
+                    return Day(day: day, emoji: "·", title: L10n.string("Not planned"), badge: nil, tags: [])
                 }
-                return Day(day: day, emoji: meal.emoji, title: meal.name, badge: badge, tags: meal.tags, imageURL: meal.heroImageURL)
+                return Day(day: day, emoji: meal.emoji, title: meal.name, badge: badge, tags: meal.tags, dishName: meal.name)
             }
         }
 

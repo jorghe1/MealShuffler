@@ -21,6 +21,8 @@ struct RuleComposer: View {
     /// The text the feedback was about; it disappears as soon as the text changes.
     @State private var feedbackText = ""
     @State private var justAdded: String?
+    /// Suggestions the household does not already have; see `refreshSuggestions()`.
+    @State private var availableSuggestions: [String] = []
     @FocusState private var isFocused: Bool
 
     private typealias Reading = RuleSentenceParser.Reading
@@ -38,7 +40,11 @@ struct RuleComposer: View {
             Text("Write a rule").font(.headline).foregroundStyle(AppTheme.ink)
             TextField("Taco Friday, fish twice a week…", text: $text)
                 .accessibilityIdentifier("rules.composerField")
-                .textFieldStyle(.roundedBorder)
+                // The system's bordered field looked out of place on the card; this matches
+                // the reading panels under it.
+                .padding(AppTheme.Space.m)
+                .background(AppTheme.background)
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.controlRadius, style: .continuous))
                 .submitLabel(.done)
                 .autocorrectionDisabled()
                 .focused($isFocused)
@@ -66,6 +72,9 @@ struct RuleComposer: View {
         .padding(AppTheme.Space.l)
         .mealCard()
         .animation(reduceMotion ? nil : .snappy, value: text)
+        .onAppear(perform: refreshSuggestions)
+        .onChange(of: store.rules) { _, _ in refreshSuggestions() }
+        .onChange(of: store.meals.count) { _, _ in refreshSuggestions() }
     }
 
     // MARK: - One sentence
@@ -132,7 +141,6 @@ struct RuleComposer: View {
                 HStack(spacing: AppTheme.Space.s) {
                     ForEach(options, id: \.self) { option in
                         Button {
-                            Haptics.check()
                             choices[index] = option
                         } label: {
                             Text(L10n.string("%@ (%ld)", optionLabel(option), matchCount(option)))
@@ -255,10 +263,12 @@ struct RuleComposer: View {
         return parts.joined(separator: " · ")
     }
 
-    /// Suggestions the household does not already have.
-    private var availableSuggestions: [String] {
+    /// Works out the suggestions the household does not already have. Each one is parsed
+    /// against the library, so this runs when the screen appears and when the rules or the
+    /// library change -- not on every re-render of the idle composer.
+    private func refreshSuggestions() {
         let existing = store.rules.map(\.constraint)
-        return RuleSentenceParser.suggestions.filter { suggestion in
+        availableSuggestions = RuleSentenceParser.suggestions.filter { suggestion in
             guard let rule = RuleSentenceParser.parse(suggestion, meals: store.meals).rule else { return false }
             return !existing.contains(rule.constraint)
         }
@@ -271,7 +281,6 @@ struct RuleComposer: View {
                     Button {
                         text = suggestion
                         isFocused = true
-                        Haptics.check()
                     } label: {
                         Text(suggestion)
                             .font(.subheadline.weight(.semibold))

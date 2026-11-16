@@ -7,16 +7,43 @@ extension AppStore {
 
     /// The member cooking on a day, if one was chosen.
     func cook(for day: Weekday, nextWeek: Bool = false) -> HouseholdMember? {
-        guard let id = context(for: day, nextWeek: nextWeek).cookMemberID else { return nil }
+        guard let id = cookMemberID(for: day, nextWeek: nextWeek) else { return nil }
         return household.members.first { $0.id == id }
     }
 
     /// Who cooks is about the day, not the dish, so it survives a reshuffle of that day.
+    ///
+    /// Kept in its own map, by date. Writing it into the day settings stored the whole
+    /// resolved day with it -- diners, attendance, a rule's dinner mode -- and the day then
+    /// stopped following changes to the household size or the home patterns. Nil removes it.
     func setCook(_ memberID: UUID?, for day: Weekday, nextWeek: Bool = false) {
-        var context = self.context(for: day, nextWeek: nextWeek)
-        guard context.cookMemberID != memberID else { return }
-        context.cookMemberID = memberID
-        if nextWeek { nextWeekContexts[day] = context } else { dayContexts[day] = context }
+        guard cookMemberID(for: day, nextWeek: nextWeek) != memberID else { return }
+        // A cook an older build stored in the day settings would show through again once
+        // the map has no entry, so it goes now that the map holds the answer.
+        if nextWeek {
+            if nextWeekContexts[day]?.cookMemberID != nil { nextWeekContexts[day]?.cookMemberID = nil }
+        } else if dayContexts[day]?.cookMemberID != nil {
+            dayContexts[day]?.cookMemberID = nil
+        }
+        var cooks = householdTools.cooks ?? [:]
+        cooks[cookStamp(for: day, nextWeek: nextWeek)] = memberID
+        householdTools.cooks = cooks
+    }
+
+    /// The stored cook, whether or not they are still in the household.
+    private func cookMemberID(for day: Weekday, nextWeek: Bool) -> UUID? {
+        let legacy = nextWeek ? nextWeekContexts[day]?.cookMemberID : dayContexts[day]?.cookMemberID
+        return householdTools.cookMemberID(on: dayDate(for: day, nextWeek: nextWeek), legacy: legacy)
+    }
+
+    private func cookStamp(for day: Weekday, nextWeek: Bool) -> String {
+        WidgetSummary.stamp(for: dayDate(for: day, nextWeek: nextWeek))
+    }
+
+    /// The calendar day a weekday of this week or next week falls on.
+    private func dayDate(for day: Weekday, nextWeek: Bool) -> Date {
+        let start = nextWeek ? WeekAnchor.startOfNextWeek(after: plan.startDate) : plan.startDate
+        return day.date(inWeekStarting: start)
     }
 
     // MARK: - Wishes and votes from the kids view
@@ -137,10 +164,19 @@ extension AppStore {
             if let existing = firstCooked[event.mealID], existing <= date { continue }
             firstCooked[event.mealID] = date
         }
-        // A dish is new this year when nothing earlier in the history cooked it.
+        // A dish is new this year when it was first cooked this year. The kept history alone
+        // cannot say so: it reaches back 400 days, so last year's dishes looked new once
+        // their first time had been pruned. The first-cooked map remembers; the history is
+        // the fallback for a dish the map does not know.
+        let firstEver = householdTools.firstCookedDates ?? [:]
         let earlier = Set(feedbackEvents.filter { event in
             event.kind == .cooked && calendar.component(.year, from: event.plannedDate ?? event.timestamp) < year
         }.map(\.mealID))
+        let newDishes = counts.keys.filter { id in
+            guard let remembered = firstEver[id] else { return !earlier.contains(id) }
+            let first = min(remembered, firstCooked[id] ?? remembered)
+            return calendar.component(.year, from: first) == year
+        }.count
         // Most cooked first; equal counts by name, so the order is the same every time.
         let ranked: [(name: String, count: Int)] = counts.compactMap { entry in
             names[entry.key].map { (name: $0, count: entry.value) }
@@ -154,7 +190,7 @@ extension AppStore {
             year: year,
             dinners: cooked.count,
             distinctDishes: counts.count,
-            newDishes: counts.keys.filter { !earlier.contains($0) }.count,
+            newDishes: newDishes,
             fish: tagCounts[.fish] ?? 0,
             vegetarian: tagCounts[.vegetarian] ?? 0,
             top: top.map { YearSummary.Dish(name: $0.name, count: $0.count) },

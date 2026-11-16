@@ -11,7 +11,6 @@
 "Check the original yield before using scaled shopping quantities." = "Check the original yield before using scaled shopping quantities.";
 "Choose a meal" = "Choose a meal";
 "Choose days" = "Choose days";
-"Choose up to five pages for one recipe." = "Choose up to five pages for one recipe.";
 "Day plans are fixed commitments. Make an exception in the week when plans change." = "Day plans are fixed commitments. Make an exception in the week when plans change.";
 "Dislike" = "Dislike";
 "Drag pages into reading order." = "Drag pages into reading order.";
@@ -144,7 +143,6 @@
 "Shared household: %@" = "Shared household: %@";
 "Shopping complete" = "Shopping complete";
 "Shopping period" = "Shopping period";
-"Shuffle %ld remaining dinners" = "Shuffle %ld remaining dinners";
 "Sign in to iCloud in iOS Settings to share a household." = "Sign in to iCloud in iOS Settings to share a household.";
 "Standard portions" = "Standard portions";
 "Start timer" = "Start timer";
@@ -190,23 +188,17 @@
 "Online extraction is unavailable. Try again or use on-device recognition." = "Online extraction is unavailable. Try again or use on-device recognition.";
 "Planning dinners…" = "Planning dinners…";
 
-"%ld serving" = "%ld serving";
 "%ld minute" = "%ld minute";
 "%ld person" = "%ld person";
-"%ld person eating" = "%ld person eating";
-"%ld person at dinner" = "%ld person at dinner";
 "About %ld minute" = "About %ld minute";
 "Maximum %ld minute" = "Maximum %ld minute";
 "Every %ld week" = "Every %ld week";
 "%ld meal" = "%ld meal";
-"%ld dinner ready to take over" = "%ld dinner ready to take over";
 "Cooked %ld time" = "Cooked %ld time";
-"Shuffle %ld remaining dinner" = "Shuffle %ld remaining dinner";
 "%ld shared recipe" = "%ld shared recipe";
 "We cook %@ at least %ld time per week." = "We cook %@ at least %ld time per week.";
 "We cook %@ at most %ld time per week." = "We cook %@ at most %ld time per week.";
 "Dinner takes at most %ld minute %@." = "Dinner takes at most %ld minute %@.";
-"%@ at least every %ld week" = "%@ at least every %ld week";
 "unit.pcs" = "pcs";
 "unit.tub" = "tub";
 "unit.bag" = "bag";
@@ -231,15 +223,12 @@
 "Change portions or dinner plans" = "Change portions or dinner plans";
 "Check amount range" = "Check amount range";
 "Check package size" = "Check package size";
-"Check the original servings and total time to save this recipe. You can save a draft and finish later." = "Check the original servings and total time to save this recipe. You can save a draft and finish later.";
 "Choose another batch or reduce the portions." = "Choose another batch or reduce the portions.";
 "Choose another dinner for the first day." = "Choose another dinner for the first day.";
 "Everything is already at home" = "Everything is already at home";
 "Freezer batch" = "Freezer batch";
 "From the freezer: %@" = "From the freezer: %@";
 "Ingredient amounts are scaled. Quantities written inside the method remain as in the original recipe." = "Ingredient amounts are scaled. Quantities written inside the method remain as in the original recipe.";
-"Ingredients for %ld planned dinners" = "Ingredients for %ld planned dinners";
-"Ingredients for %ld planned dinner" = "Ingredients for %ld planned dinner";
 "Longest since cooked" = "Longest since cooked";
 "Not enough freezer portions for %@." = "Not enough freezer portions for %@.";
 "Preferences for %@" = "Preferences for %@";

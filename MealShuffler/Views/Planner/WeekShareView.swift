@@ -30,10 +30,10 @@ struct WeekShareView: View {
                             preview: SharePreview(poster.heading, image: picture)
                         ) {
                             Label("Share the picture", systemImage: "photo.on.rectangle.angled")
-                                .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 14)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.roundedRectangle(radius: AppTheme.controlRadius))
+                        // The app's own primary style: the system prominent style drew white
+                        // text on the light dark-mode green.
+                        .buttonStyle(.primary)
                     }
                     printing
                     links
@@ -86,7 +86,8 @@ struct WeekShareView: View {
     }
 
     private var documentName: String {
-        L10n.string("Week %ld", Calendar.current.component(.weekOfYear, from: plan.startDate))
+        // ISO, as the week screen and the even/odd-week home patterns count it.
+        L10n.string("Week %ld", HomePattern.isoWeekNumber(of: plan.startDate))
     }
 
     private func makePDF() -> Data {
@@ -228,7 +229,9 @@ struct WeekPoster: View {
                 .font(.system(size: 12, weight: .heavy, design: .rounded))
                 .foregroundStyle(Self.green)
                 .frame(width: 34, alignment: .leading)
-            MealArtwork(emoji: day.emoji, imageURL: nil, tags: day.tags)
+            // The dish's name as well as its tags, so a fish gratin is drawn as the baking dish
+            // it is in the app rather than as a fish fillet.
+            MealArtwork(emoji: day.emoji, name: day.dishName, tags: day.tags)
                 .frame(width: 40, height: 40)
                 .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {

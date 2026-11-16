@@ -54,8 +54,9 @@ struct KidsView: View {
                 .font(AppTheme.Typography.display)
                 .foregroundStyle(AppTheme.ink)
             Spacer()
+            // A way out, not a lock: the padlock is what locks a day everywhere else.
             Button(action: leave) {
-                Image(systemName: "lock.fill")
+                Image(systemName: "rectangle.portrait.and.arrow.right")
             }
             .buttonStyle(.icon)
             .accessibilityLabel("Leave the kids view")
@@ -81,8 +82,8 @@ struct KidsView: View {
                         .foregroundStyle(AppTheme.muted)
                 }
             } else if let today {
-                Text(kindEmoji(today.item.kind)).font(.system(size: 96))
-                Text(kindTitle(today.item, meal: today.meal))
+                Text(DayRow.fallbackSymbol(for: today.item, meal: today.meal)).font(.system(size: 96))
+                Text(DayRow.title(for: today.item, meal: today.meal))
                     .font(AppTheme.Typography.title)
                     .foregroundStyle(AppTheme.ink)
             } else {
@@ -142,7 +143,7 @@ struct KidsView: View {
                 if let item, item.kind == .meal, let meal {
                     MealArtwork(meal: meal)
                 } else {
-                    Text(item.map { kindEmoji($0.kind) } ?? "·").font(.system(size: 30))
+                    Text(item.map { DayRow.fallbackSymbol(for: $0, meal: meal) } ?? "·").font(.system(size: 30))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(AppTheme.raised)
                 }
@@ -154,7 +155,7 @@ struct KidsView: View {
         .background(isToday ? AppTheme.accent : AppTheme.surface)
         .clipShape(RoundedRectangle(cornerRadius: AppTheme.controlRadius, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([day.name, meal?.name ?? item.map { kindTitle($0, meal: meal) } ?? L10n.string("Not planned")].joined(separator: ", "))
+        .accessibilityLabel([day.name, item.map { DayRow.title(for: $0, meal: meal) } ?? L10n.string("Not planned")].joined(separator: ", "))
     }
 
     @ViewBuilder private var votes: some View {
@@ -207,24 +208,6 @@ struct KidsView: View {
         return (day: day, item: item, meal: item.freezerBatch?.recipe ?? item.mealID.flatMap { store.meal(id: $0) })
     }
 
-    private func kindEmoji(_ kind: PlannedMealKind) -> String {
-        switch kind {
-        case .meal: "🍽️"
-        case .leftovers: "♻️"
-        case .away: "🏃"
-        case .takeaway: "🥡"
-        }
-    }
-
-    private func kindTitle(_ item: PlannedMeal, meal: Meal?) -> String {
-        switch item.kind {
-        case .meal: meal?.name ?? L10n.string("Not planned")
-        case .leftovers: meal.map { L10n.string("Leftovers: %@", $0.name) } ?? L10n.string("Leftovers")
-        case .away: L10n.string("No dinner at home")
-        case .takeaway: L10n.string("Takeaway")
-        }
-    }
-
     /// The phone's own code or Face ID: nothing new for a parent to remember, and nothing a
     /// child can guess. On a device with no code at all there is nothing to protect.
     private func leave() {
@@ -249,8 +232,30 @@ private struct VoteRow: View {
     let meal: Meal
     let vote: MealPreference?
     let choose: (MealPreference) -> Void
+    /// The least room the name needs beside the thumbs, growing with the text size. It is
+    /// what `ViewThatFits` measures: a name's own ideal width is the whole name on one line,
+    /// which would push even short names under the picture.
+    @ScaledMetric(relativeTo: .headline) private var nameWidth: CGFloat = 80
 
+    /// The thumbs beside the dish when they fit, under it when they do not: at large text
+    /// sizes the name had a word per line between the picture and two 54pt thumbs.
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: AppTheme.Space.m) {
+                dish
+                    .frame(idealWidth: 56 + AppTheme.Space.m + nameWidth, maxWidth: .infinity, alignment: .leading)
+                thumbs
+            }
+            VStack(alignment: .leading, spacing: AppTheme.Space.m) {
+                dish
+                thumbs
+            }
+        }
+        .padding(AppTheme.Space.m)
+        .mealCard()
+    }
+
+    private var dish: some View {
         HStack(spacing: AppTheme.Space.m) {
             MealArtwork(meal: meal)
                 .frame(width: 56, height: 56)
@@ -260,12 +265,15 @@ private struct VoteRow: View {
                 .font(.headline)
                 .foregroundStyle(AppTheme.ink)
                 .lineLimit(2)
-            Spacer(minLength: AppTheme.Space.s)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var thumbs: some View {
+        HStack(spacing: AppTheme.Space.m) {
             thumb("👎", preference: .disliked, label: L10n.string("Don't like it"))
             thumb("👍", preference: .liked, label: L10n.string("Like it"))
         }
-        .padding(AppTheme.Space.m)
-        .mealCard()
     }
 
     private func thumb(_ emoji: String, preference: MealPreference, label: String) -> some View {
@@ -293,12 +301,13 @@ private struct WishPicker: View {
     private let columns = [GridItem(.adaptive(minimum: 140), spacing: AppTheme.Space.m)]
 
     var body: some View {
+        // Sorted once per render rather than inside the `ForEach`.
+        let meals = store.meals.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
         NavigationStack {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: AppTheme.Space.m) {
-                    ForEach(store.meals.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }) { meal in
+                    ForEach(meals) { meal in
                         Button {
-                            Haptics.success()
                             store.addWish(meal, from: member)
                             dismiss()
                         } label: {

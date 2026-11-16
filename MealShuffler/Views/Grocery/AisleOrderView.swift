@@ -13,7 +13,7 @@ struct AisleOrderView: View {
             List {
                 Section {
                     ForEach(store.aisleOrder) { aisle in
-                        HStack(spacing: 12) {
+                        HStack(spacing: AppTheme.Space.m) {
                             Image(systemName: symbol(for: aisle))
                                 .foregroundStyle(AppTheme.accent).frame(width: 26)
                             Text(aisle.name)
@@ -35,7 +35,10 @@ struct AisleOrderView: View {
             // Always editable: a list whose only purpose is reordering should not hide the
             // handles behind an Edit button.
             .environment(\.editMode, .constant(.active))
-            .navigationTitle("Reorder aisles")
+            .scrollContentBackground(.hidden)
+            .appBackground()
+            // The menu item that opens this is "Shop order"; one name for one thing.
+            .navigationTitle("Shop order")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -46,7 +49,8 @@ struct AisleOrderView: View {
     private func symbol(for aisle: GroceryAisle) -> String {
         switch aisle {
         case .produce: "carrot"
-        case .bread: "birthday.cake"
+        // Not a birthday cake: DESIGN.md keeps symbols to what they mean.
+        case .bread: "basket"
         case .meatAndFish: "fish"
         case .dairy: "drop"
         case .pantry: "shippingbox"

@@ -4,10 +4,12 @@ struct MealHistoryView: View {
     @Environment(AppStore.self) private var store
     @State private var showingClear = false
     @State private var selectedMeal: Meal?
+    @State private var addingToWeek: Meal?
+    @State private var showingAllRotation = false
 
-    private var events: [MealFeedbackEvent] {
-        store.feedbackEvents.sorted { $0.timestamp > $1.timestamp }
-    }
+    /// How many dishes "Due a turn" shows before "Show all". The whole library used to stand
+    /// above the archived weeks and the activity, so those were a long scroll away.
+    private static let rotationPreview = 10
 
     /// Every meal in the library, longest-unused first.
     ///
@@ -68,6 +70,8 @@ struct MealHistoryView: View {
     }
 
     var body: some View {
+        // Sorted once per render; it was sorted again by every use below.
+        let events = store.feedbackEvents.sorted { $0.timestamp > $1.timestamp }
         List {
             Section {
                 HStack(spacing: 10) {
@@ -82,7 +86,7 @@ struct MealHistoryView: View {
                          symbol: "calendar.badge.minus")
                 }
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowInsets(EdgeInsets(top: AppTheme.Space.xs, leading: 0, bottom: AppTheme.Space.xs, trailing: 0))
             }
 
             Section {
@@ -92,62 +96,18 @@ struct MealHistoryView: View {
                 }
             }
 
-            Section {
-                ForEach(rotation) { entry in
-                    Button {
-                        selectedMeal = entry.meal
-                    } label: {
-                        rotationRow(entry)
-                    }
-                    .buttonStyle(.plain)
-                    // On the dish itself, where the footer says to long-press. It used to sit on
-                    // the row of controls underneath.
-                    .contextMenu {
-                        Menu {
-                            ForEach(Weekday.ordered()) { day in
-                                Button(day.name) { store.setMeal(entry.meal, on: day) }
-                            }
-                        } label: {
-                            Label("Plan for a day", systemImage: "calendar.badge.plus")
-                        }
-                    }
-                    HStack {
-                        Button { store.toggleFavorite(entry.meal) } label: { Image(systemName: store.favoriteMealIDs.contains(entry.meal.id) ? "heart.fill" : "heart").iconButtonFrame() }.accessibilityLabel("Family favorite")
-                        Menu("Plan for a day") { ForEach(Weekday.ordered()) { day in Button(day.name) { store.setMeal(entry.meal, on: day) } } }
-                    }
-                    // Two controls in one list row: without this a tap anywhere on the row
-                    // fires the first of them.
-                    .buttonStyle(.borderless)
-                }
-            } header: {
-                Text("Due a turn")
-            } footer: {
-                Text(L10n.household("Longest since you cooked it, first. Long-press to put one on a day."))
+            rotationSection
+
+            // Only once a week has been archived; an empty heading said nothing.
+            if !store.archivedWeeks.isEmpty {
+                archivedWeeksSection
             }
 
-            Section("Archived weeks") {
-                ForEach(store.archivedWeeks) { archive in
-                    NavigationLink(WeekAnchor.label(forWeekStarting: archive.startDate)) {
-                        List {
-                            ForEach(archive.plan.meals) { item in
-                                if let meal = item.mealID.flatMap({ id in item.freezerBatch?.recipe ?? archive.recipeSnapshots?.first(where: { $0.id == id }) ?? store.meal(id: id) }) {
-                                    Button { selectedMeal = meal } label: {
-                                        VStack(alignment: .leading) { Text(archive.plan.date(for: item.day), format: .dateTime.weekday(.wide).day().month()); Text(meal.name) }
-                                    }
-                                } else {
-                                    // The week's own wording, so leftovers are not "Not planned".
-                                    Text(DayRow.title(for: item, meal: nil))
-                                }
-                            }
-                        }.navigationTitle(WeekAnchor.label(forWeekStarting: archive.startDate))
-                    }
-                }
-            }
             Section("Activity") {
-                if events.isEmpty { Text("No activity yet.").foregroundStyle(.secondary) }
+                if events.isEmpty { Text("No activity yet.").foregroundStyle(AppTheme.muted) }
                 ForEach(events) { event in
                     if let meal = event.recipeSnapshot ?? store.meal(id: event.mealID) {
-                        HStack(spacing: 12) {
+                        HStack(spacing: AppTheme.Space.m) {
                             MealThumbnail(meal: meal, size: AppTheme.emojiTileCompact)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(meal.name).font(.headline)
@@ -171,6 +131,13 @@ struct MealHistoryView: View {
             }
         }
         .sheet(item: $selectedMeal) { MealDetailView(meal: $0) }
+        // The same day picker as the recipe library: this week and next, past days left out,
+        // and each day says what it would replace. The old seven-weekday menu said none of it.
+        .sheet(item: $addingToWeek) { meal in
+            AddToWeekSheet(meal: meal) { addingToWeek = nil }
+                .environment(store)
+                .presentationDetents([.medium, .large])
+        }
         .scrollContentBackground(.hidden).appBackground()
         .navigationTitle("History")
         .navigationBarTitleDisplayMode(.inline)
@@ -180,8 +147,90 @@ struct MealHistoryView: View {
         }
     }
 
+    @ViewBuilder private var rotationSection: some View {
+        let rotation = self.rotation
+        let shown = showingAllRotation ? rotation : Array(rotation.prefix(Self.rotationPreview))
+        Section {
+            ForEach(shown) { entry in
+                rotationItem(entry)
+            }
+            if !showingAllRotation && rotation.count > Self.rotationPreview {
+                Button {
+                    showingAllRotation = true
+                } label: {
+                    Label("Show all", systemImage: "chevron.down")
+                        .foregroundStyle(AppTheme.accent)
+                }
+                .accessibilityIdentifier("history.showAll")
+            }
+        } header: {
+            Text("Due a turn")
+        } footer: {
+            Text(L10n.household("Longest since you cooked it, first. Long-press to put one on a day."))
+        }
+    }
+
+    /// One dish, one row: the dish opens the recipe, the heart beside it marks a favourite,
+    /// and a long press puts it on a day. The heart and a day menu used to be a second row.
+    private func rotationItem(_ entry: RotationEntry) -> some View {
+        let isFavorite = store.favoriteMealIDs.contains(entry.meal.id)
+        return HStack(spacing: AppTheme.Space.xs) {
+            Button {
+                selectedMeal = entry.meal
+            } label: {
+                rotationRow(entry)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                store.toggleFavorite(entry.meal)
+            } label: {
+                Image(systemName: isFavorite ? "heart.fill" : "heart")
+                    .foregroundStyle(AppTheme.accent)
+                    .iconButtonFrame()
+            }
+            // Two controls in one list row: without this a tap anywhere on the row fires the
+            // first of them.
+            .buttonStyle(.borderless)
+            .accessibilityLabel(isFavorite
+                ? L10n.string("Remove favorite")
+                : L10n.string("Mark as favorite"))
+        }
+        .contextMenu {
+            Button {
+                addingToWeek = entry.meal
+            } label: {
+                Label("Add to the week", systemImage: "calendar.badge.plus")
+            }
+        }
+    }
+
+    private var archivedWeeksSection: some View {
+        Section("Archived weeks") {
+            ForEach(store.archivedWeeks) { archive in
+                NavigationLink(WeekAnchor.label(forWeekStarting: archive.startDate)) {
+                    List {
+                        ForEach(archive.plan.meals) { item in
+                            if let meal = item.mealID.flatMap({ id in item.freezerBatch?.recipe ?? archive.recipeSnapshots?.first(where: { $0.id == id }) ?? store.meal(id: id) }) {
+                                Button { selectedMeal = meal } label: {
+                                    VStack(alignment: .leading) { Text(archive.plan.date(for: item.day), format: .dateTime.weekday(.wide).day().month()); Text(meal.name) }
+                                }
+                            } else {
+                                // The week's own wording, so leftovers are not "Not planned".
+                                Text(DayRow.title(for: item, meal: nil))
+                            }
+                        }
+                    }
+                    .scrollContentBackground(.hidden)
+                    .appBackground()
+                    .navigationTitle(WeekAnchor.label(forWeekStarting: archive.startDate))
+                }
+            }
+        }
+    }
+
     private func rotationRow(_ entry: RotationEntry) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: AppTheme.Space.m) {
             MealThumbnail(meal: entry.meal, size: AppTheme.emojiTileCompact)
             VStack(alignment: .leading, spacing: 5) {
                 Text(entry.meal.name).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -197,14 +246,12 @@ struct MealHistoryView: View {
                 }
                 .frame(height: 5)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: AppTheme.Space.s)
             Text(entry.label)
                 .font(.caption).foregroundStyle(AppTheme.muted)
-            if store.favoriteMealIDs.contains(entry.meal.id) {
-                Image(systemName: "heart.fill").font(.caption2).foregroundStyle(AppTheme.destructive)
-            }
         }
         .padding(.vertical, 3)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(entry.meal.name), \(entry.label)")
         .accessibilityHint(L10n.string("Opens the recipe"))

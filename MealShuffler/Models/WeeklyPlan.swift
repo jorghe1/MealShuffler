@@ -76,11 +76,6 @@ struct WeeklyPlan: Codable, Hashable {
 
     static var empty: WeeklyPlan { WeeklyPlan(meals: []) }
 
-    /// True once the calendar has moved past this plan's week.
-    func isStale(now: Date = .now, calendar: Calendar = .current) -> Bool {
-        startDate < WeekAnchor.startOfWeek(containing: now, calendar: calendar)
-    }
-
     func date(for day: Weekday, calendar: Calendar = .current) -> Date {
         day.date(inWeekStarting: startDate, calendar: calendar)
     }

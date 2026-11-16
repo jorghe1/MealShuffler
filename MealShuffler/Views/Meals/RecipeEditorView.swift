@@ -20,6 +20,13 @@ struct RecipeEditorView: View {
     @State private var servingsConfirmed: Bool
     @State private var timingConfirmed: Bool
     @State private var didSave = false
+    /// "Cancel" on an existing recipe: nothing of this session is kept.
+    @State private var discarded = false
+    /// The autosave has written a draft during this session.
+    @State private var wroteDraft = false
+    /// What the editor held when it opened. Opening a recipe and closing it again used to
+    /// leave an "unfinished recipe" behind every time, because both saves ran regardless.
+    @State private var openedContent: EditorContent?
     @State private var saveError: String?
 
     @State private var name: String
@@ -63,7 +70,12 @@ struct RecipeEditorView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        // Each of these used to be computed several times per keystroke: the ingredient lines
+        // were parsed again by every place that read them.
+        let resolved = resolvedIngredients
+        let blocker = saveBlocker(resolved)
+        let duplicateMeal = duplicate
+        return NavigationStack {
             Form {
                 if let note = initialDraft.extractionNote { Section { Text(note).font(.caption) } }
                 if needsReview {
@@ -73,7 +85,7 @@ struct RecipeEditorView: View {
                             .font(.subheadline).foregroundStyle(AppTheme.warning)
                     }
                 }
-                if let duplicate {
+                if let duplicate = duplicateMeal {
                     Section {
                         Label(
                             L10n.string("You already have a meal called “%@”.", duplicate.name),
@@ -96,7 +108,16 @@ struct RecipeEditorView: View {
                         }
                     }
                 }
-                if !servingsConfirmed || !timingConfirmed { Section { Text("Check the original servings and total time to save this recipe. You can save a draft and finish later.") } }
+                if let blocker {
+                    // Seven things can keep "Save" disabled; say which one, in the order a
+                    // household would fix them.
+                    Section {
+                        Label(blocker, systemImage: "info.circle")
+                            .font(.subheadline).foregroundStyle(AppTheme.ink)
+                    } footer: {
+                        if existingMeal == nil { Text("You can save a draft and finish later.") }
+                    }
+                }
                 if let saveError { Section { Text(saveError).foregroundStyle(AppTheme.warning) } }
                 sourceSection
                 if let heroImageURL {
@@ -135,15 +156,17 @@ struct RecipeEditorView: View {
 
                 Section("Ingredients – one per line") {
                     TextEditor(text: $ingredientText).frame(minHeight: 150)
-                    Text("Example: 500 g chicken breast").font(.caption).foregroundStyle(.secondary)
+                    Text("Example: 500 g chicken breast").font(.caption).foregroundStyle(AppTheme.muted)
                 }
 
-                ingredientPreview
+                ingredientPreview(resolved)
 
                 Section("Instructions – one step per line") {
                     TextEditor(text: $instructionText).frame(minHeight: 120)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .appBackground()
             .navigationTitle(
                 existingMeal == nil
                     ? L10n.string("New meal")
@@ -151,19 +174,28 @@ struct RecipeEditorView: View {
             )
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Save draft") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    if existingMeal == nil {
+                        Button("Save draft") { dismiss() }
+                    } else {
+                        Button("Cancel") { discard() }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save recipe") { save() }.fontWeight(.semibold).disabled(resolvedIngredients.contains(where: { $0.requiresReview == true }) || name.trimmingCharacters(in: .whitespaces).isEmpty || !servingsConfirmed || !timingConfirmed || !(1...1000).contains(servings) || !(1...10080).contains(prepMinutes) || (knownActiveTime && !(1...prepMinutes).contains(activeMinutes)))
+                    // "Save", not "Save recipe": beside "Save draft" and an inline title, the
+                    // longer label truncated on a small phone.
+                    Button("Save") { save() }.fontWeight(.semibold).disabled(blocker != nil)
                 }
             }
         }
-        .task(id: draftIdentity) {
+        .task(id: content) {
             do {
                 try await Task.sleep(for: .milliseconds(500))
-                guard !didSave else { return }
+                guard !didSave, !discarded, hasChanges, !isBlankNewRecipe else { return }
                 let snapshot = currentDraft
                 let revision = RecipeLibraryStorage.beginDraftSave(snapshot.id)
                 try await Task.detached { try RecipeLibraryStorage.saveDraft(snapshot, revision: revision) }.value
+                wroteDraft = true
             } catch is CancellationError { }
             catch { saveError = error.localizedDescription }
         }
@@ -174,11 +206,115 @@ struct RecipeEditorView: View {
             if let index = photoIndex, sourceImages.indices.contains(index) { SourcePhotoView(data: sourceImages[index]) }
         }
         .onAppear {
-            if replacement == nil, let id = initialDraft.updatingMealID { replacement = store.meal(id: id) }
+            var opening = replacement
+            if opening == nil, let id = initialDraft.updatingMealID {
+                opening = store.meal(id: id)
+                replacement = opening
+            }
+            if openedContent == nil {
+                var opened = content
+                opened.replacementID = opening?.id
+                openedContent = opened
+            }
         }
-        .onDisappear {
-            if !didSave { do { try RecipeLibraryStorage.saveDraft(currentDraft) } catch { store.persistenceError = error.localizedDescription } }
+        .onDisappear(perform: saveDraftOnClose)
+    }
+
+    // MARK: - Drafts
+
+    /// Everything the household can change here, cheap to compare. It is also what restarts
+    /// the autosave, rather than the whole draft with its parsed ingredients.
+    private struct EditorContent: Equatable {
+        var name: String
+        var subtitle: String
+        var emoji: String
+        var prepMinutes: Int
+        var servings: Int
+        var ingredientText: String
+        var instructionText: String
+        var tags: Set<MealTag>
+        var customTags: Set<String>
+        var servingsConfirmed: Bool
+        var timingConfirmed: Bool
+        var knownActiveTime: Bool
+        var activeMinutes: Int
+        var ingredientEdits: [String: Ingredient]
+        var aisleOverrides: [String: GroceryAisle]
+        var replacementID: UUID?
+    }
+
+    private var content: EditorContent {
+        EditorContent(
+            name: name, subtitle: subtitle, emoji: emoji,
+            prepMinutes: prepMinutes, servings: servings,
+            ingredientText: ingredientText, instructionText: instructionText,
+            tags: tags, customTags: customTags,
+            servingsConfirmed: servingsConfirmed, timingConfirmed: timingConfirmed,
+            knownActiveTime: knownActiveTime, activeMinutes: activeMinutes,
+            ingredientEdits: ingredientEdits, aisleOverrides: aisleOverrides,
+            replacementID: replacement?.id
+        )
+    }
+
+    private var hasChanges: Bool {
+        guard let openedContent else { return false }
+        return openedContent != content
+    }
+
+    /// A new recipe with nothing written in it and nothing it was read from: not worth an
+    /// "Unfinished recipe" card in the library.
+    private var isBlankNewRecipe: Bool {
+        guard existingMeal == nil else { return false }
+        return name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && ingredientText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && instructionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && initialDraft.sourceText == nil && sourceImages.isEmpty
+    }
+
+    /// Keeps a draft only when there is something in it the household would want back.
+    private func saveDraftOnClose() {
+        guard !didSave, !discarded else { return }
+        let nothingToKeep = existingMeal != nil ? !hasChanges : isBlankNewRecipe
+        if nothingToKeep {
+            // An earlier autosave may have written changes that were undone since.
+            if wroteDraft { RecipeLibraryStorage.removeDraft(initialDraft.id) }
+            return
         }
+        guard hasChanges || wroteDraft else { return }
+        do { try RecipeLibraryStorage.saveDraft(currentDraft) } catch { store.persistenceError = error.localizedDescription }
+    }
+
+    /// "Cancel" on an existing recipe: the recipe stays as it was and no draft is left.
+    private func discard() {
+        discarded = true
+        RecipeLibraryStorage.removeDraft(initialDraft.id)
+        dismiss()
+    }
+
+    /// The first thing that keeps the recipe from being saved, in plain words.
+    private func saveBlocker(_ resolved: [Ingredient]) -> String? {
+        if name.trimmingCharacters(in: .whitespaces).isEmpty {
+            return L10n.string("Give the recipe a name to save it.")
+        }
+        if !(1...10080).contains(prepMinutes) {
+            return L10n.string("The total time must be between 1 minute and a week.")
+        }
+        if knownActiveTime, activeMinutes < 1 || activeMinutes > prepMinutes {
+            return L10n.string("Hands-on time must be between 1 minute and the total time.")
+        }
+        if resolved.contains(where: { $0.requiresReview == true }) {
+            return L10n.string("Check the highlighted ingredient amounts before saving the recipe.")
+        }
+        if !(1...1000).contains(servings) {
+            return L10n.string("Servings must be between 1 and 1000.")
+        }
+        if !servingsConfirmed {
+            return L10n.string("Confirm the number of servings: switch on “Original serving count checked”.")
+        }
+        if !timingConfirmed {
+            return L10n.string("Check the total time, then switch on “Total time checked”.")
+        }
+        return nil
     }
 
     private var sourceSection: some View {
@@ -191,10 +327,6 @@ struct RecipeEditorView: View {
                 }
             }
         }
-    }
-
-    private var draftIdentity: ImportedRecipeDraft {
-        var draft = currentDraft; draft.sourceImages = []; return draft
     }
 
     private var currentDraft: ImportedRecipeDraft {
@@ -220,7 +352,7 @@ struct RecipeEditorView: View {
     private var labelSection: some View {
         Section {
             if !customTags.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], alignment: .leading, spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: AppTheme.Space.s)], alignment: .leading, spacing: AppTheme.Space.xs) {
                     ForEach(customTags.sorted(), id: \.self) { label in
                         Button {
                             customTags.remove(label)
@@ -234,6 +366,9 @@ struct RecipeEditorView: View {
                             .background(AppTheme.accentSoft)
                             .foregroundStyle(AppTheme.accent)
                             .clipShape(Capsule())
+                            // The pill stays small; the area that takes the tap does not.
+                            .frame(minHeight: AppTheme.tapTarget)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(L10n.string("Remove the label %@", label))
@@ -249,7 +384,7 @@ struct RecipeEditorView: View {
             }
             if !suggestedLabels.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: AppTheme.Space.s) {
                         ForEach(suggestedLabels, id: \.self) { label in
                             Button { customTags.insert(label) } label: {
                                 Text(label).font(.caption.weight(.semibold))
@@ -257,6 +392,8 @@ struct RecipeEditorView: View {
                                     .background(AppTheme.raised)
                                     .foregroundStyle(AppTheme.ink)
                                     .clipShape(Capsule())
+                                    .frame(minHeight: AppTheme.tapTarget)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -275,36 +412,49 @@ struct RecipeEditorView: View {
     /// The lines are free text because that is the fastest thing to paste and correct, but
     /// nothing showed what the parser made of them -- so a mis-read amount or an ingredient
     /// filed in the wrong aisle only surfaced later, in the shop.
-    private var ingredientPreview: some View {
+    private func ingredientPreview(_ resolved: [Ingredient]) -> some View {
         Section {
-            if resolvedIngredients.contains(where: { $0.requiresReview == true }) {
+            if resolved.contains(where: { $0.requiresReview == true }) {
                 Text("Check the highlighted ingredient amounts before saving the recipe.").foregroundStyle(AppTheme.warning)
             }
-            if resolvedIngredients.isEmpty {
+            if resolved.isEmpty {
                 Text("Nothing recognized yet.").font(.subheadline).foregroundStyle(AppTheme.muted)
             }
-            ForEach(resolvedIngredients) { ingredient in
-                HStack(spacing: 10) {
-                    Text(ingredient.amountText())
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(ingredient.needsAmountReview ? AppTheme.warning : AppTheme.accent)
-                        .frame(minWidth: 62, alignment: .leading)
-                    Button(ingredient.name) { editingIngredient = ingredient }.fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
-                    Picker("", selection: Binding(
-                        get: { aisleOverrides[ingredient.id] ?? ingredient.aisle },
-                        set: { aisleOverrides[ingredient.id] = $0 }
-                    )) {
-                        ForEach(GroceryAisle.allCases) { Text($0.name).tag($0) }
-                    }
-                    .labelsHidden()
-                    .accessibilityLabel(L10n.string("Aisle for %@", ingredient.name))
-                }
-            }
+            ForEach(resolved) { ingredient in ingredientRow(ingredient) }
         } header: {
             Text("How that reads")
         } footer: {
             Text("Amounts and aisles are what the shopping list is built from. Change an aisle here if something is filed in the wrong place.")
+        }
+    }
+
+    /// Amount and name on the first line, the aisle under the name. All three on one line
+    /// left about 70 points for the name on a 375-point phone, next to "Frukt og grønt".
+    private func ingredientRow(_ ingredient: Ingredient) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(ingredient.amountText())
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(ingredient.needsAmountReview ? AppTheme.warning : AppTheme.accent)
+                .frame(minWidth: 62, alignment: .leading)
+            VStack(alignment: .leading, spacing: AppTheme.Space.xxs) {
+                Button(ingredient.name) { editingIngredient = ingredient }
+                    // Borderless, so the name and the aisle menu in the same row each take
+                    // their own taps instead of the row taking both.
+                    .buttonStyle(.borderless)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Picker("", selection: Binding(
+                    get: { aisleOverrides[ingredient.id] ?? ingredient.aisle },
+                    set: { aisleOverrides[ingredient.id] = $0 }
+                )) {
+                    ForEach(GroceryAisle.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .font(.subheadline)
+                .accessibilityLabel(L10n.string("Aisle for %@", ingredient.name))
+            }
+            Spacer(minLength: 0)
         }
     }
 
@@ -323,8 +473,15 @@ struct RecipeEditorView: View {
     private var duplicate: Meal? {
         guard existingMeal == nil else { return nil }
         if let id = initialDraft.updatingMealID, let meal = store.meal(id: id) { return meal }
-        if case .web(let url) = originalSource,
-           let meal = store.meals.first(where: { if case .web(let other) = $0.source { return RecipeURLIdentity.normalized(url) == RecipeURLIdentity.normalized(other) }; return false }) { return meal }
+        if case .web(let url) = originalSource {
+            // Normalised once, not once for every meal in the library.
+            let target = RecipeURLIdentity.normalized(url)
+            let match = store.meals.first { meal in
+                if case .web(let other) = meal.source { return RecipeURLIdentity.normalized(other) == target }
+                return false
+            }
+            if let match { return match }
+        }
         return store.mealNamed(name)
     }
 
@@ -387,21 +544,18 @@ struct RecipeEditorView: View {
 
 private struct TagCloud: View {
     @Binding var selected: Set<MealTag>
-    let columns = [GridItem(.adaptive(minimum: 95), spacing: 8)]
+    let columns = [GridItem(.adaptive(minimum: 120), spacing: AppTheme.Space.s)]
 
     var body: some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: AppTheme.Space.s) {
             ForEach(MealTag.allCases) { tag in
                 Button {
                     if selected.contains(tag) { selected.remove(tag) } else { selected.insert(tag) }
                 } label: {
+                    // The shared chip, filling its grid column.
                     Label(tag.name, systemImage: tag.symbol)
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(selected.contains(tag) ? AppTheme.accent : AppTheme.raised)
-                        .foregroundStyle(selected.contains(tag) ? AppTheme.onAccent : AppTheme.ink)
-                        .clipShape(Capsule())
+                        .frame(maxWidth: .infinity)
+                        .chipStyle(selected: selected.contains(tag))
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected.contains(tag) ? [.isSelected] : [])

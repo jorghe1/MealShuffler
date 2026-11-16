@@ -87,6 +87,40 @@ final class RuleVocabularyTests: XCTestCase {
         XCTAssertFalse(MealMatcher.ingredient("ost").matches(oysters), "An oyster is not cheese")
     }
 
+    /// Foods that look like another in their name: a plant milk is not dairy, a coconut is not
+    /// a nut, garlic is not onion, a curry paste is not pasta, potato flour is not wheat, and
+    /// lamb mince is not beef.
+    func testLookalikeIngredientsAreNotWhatTheyResemble() {
+        func meal(_ name: String, _ ingredients: [String]) -> Meal {
+            Meal(name: name, subtitle: "", emoji: "🍽️", prepMinutes: 20, tags: [],
+                 ingredients: ingredients.map { .init(name: $0, quantity: 1, unit: "pcs", aisle: .pantry) })
+        }
+        let curry = meal("Thaicurry", ["Kokosmelk", "Karripasta", "Hvitløk"])
+        let english = meal("Squash curry", ["Coconut milk", "Red curry paste", "Butternut squash", "Coconut flakes"])
+        let flours = meal("Saus", ["Potetmel", "Maismel", "Kokosmel"])
+        let lambMince = meal("Lammeburger", ["Lammekjøttdeig"])
+
+        XCTAssertFalse(MealMatcher.ingredient("melk").matches(curry), "Coconut milk is not dairy")
+        XCTAssertFalse(MealMatcher.ingredient("dairy").matches(english), "Coconut milk is not dairy")
+        XCTAssertFalse(MealMatcher.ingredient("nuts").matches(english), "Coconut and butternut are not nuts")
+        XCTAssertFalse(MealMatcher.ingredient("løk").matches(curry), "Garlic is not onion")
+        XCTAssertTrue(MealMatcher.ingredient("hvitløk").matches(curry))
+        XCTAssertFalse(MealMatcher.ingredient("gluten").matches(curry), "Curry paste is not pasta")
+        XCTAssertFalse(MealMatcher.ingredient("gluten").matches(english))
+        XCTAssertFalse(MealMatcher.ingredient("gluten").matches(flours), "Potato and corn flour are not wheat")
+        XCTAssertFalse(MealMatcher.ingredient("storfe").matches(lambMince), "Lamb mince is not beef")
+        XCTAssertFalse(MealMatcher.ingredient("beef").matches(lambMince))
+        XCTAssertTrue(MealMatcher.ingredient("kjøttdeig").matches(lambMince), "It is still mince")
+        XCTAssertTrue(MealMatcher.ingredient("lam").matches(lambMince))
+
+        // The real thing is still found, also next to its lookalike.
+        XCTAssertTrue(MealMatcher.ingredient("melk").matches(meal("Grøt", ["Melk", "Hvetemel"])))
+        XCTAssertTrue(MealMatcher.ingredient("gluten").matches(meal("Grøt", ["Melk", "Hvetemel"])))
+        XCTAssertTrue(MealMatcher.ingredient("dairy").matches(meal("Pannekaker", ["Coconut milk and milk"])))
+        XCTAssertTrue(MealMatcher.ingredient("løk").matches(meal("Salat", ["Rødløk"])))
+        XCTAssertTrue(MealMatcher.ingredient("storfe").matches(meal("Taco", ["Kjøttdeig"])))
+    }
+
     /// The typed word is kept; stemming happens where it is matched.
     func testUnknownWordsAreMatchedWithTheirEndingsOff() {
         XCTAssertEqual(IngredientVocabulary.variants(of: "laks"), ["laks"], "Never trimmed to lak")
@@ -171,6 +205,59 @@ final class RuleVocabularyTests: XCTestCase {
             RuleConstraint.dinnerMode(day: .day(.tuesday), mode: .cook).contradicts(fishTuesday),
             "Cooking is what a required dinner needs"
         )
+    }
+
+    /// The same days spelt two ways are one rule, and "never" is one rule in two forms.
+    func testDuplicatesAndContradictionsAcrossSpellings() {
+        let fishTuesday = RuleConstraint.requiredOn(day: .day(.tuesday), matcher: .tag(.fish))
+        XCTAssertTrue(fishTuesday.saysTheSameAs(.requiredOn(day: .selected([.tuesday]), matcher: .tag(.fish))))
+        XCTAssertTrue(
+            RuleConstraint.excludedOn(day: .selected([.saturday, .sunday]), matcher: .tag(.pizza))
+                .saysTheSameAs(.excludedOn(day: .weekend, matcher: .tag(.pizza)))
+        )
+        XCTAssertTrue(
+            RuleConstraint.excludedOn(day: .everyDay, matcher: .tag(.pizza))
+                .saysTheSameAs(.maximumPerWeek(matcher: .tag(.pizza), count: 0))
+        )
+        XCTAssertFalse(
+            RuleConstraint.excludedOn(day: .weekdays, matcher: .tag(.pizza))
+                .saysTheSameAs(.maximumPerWeek(matcher: .tag(.pizza), count: 0))
+        )
+
+        XCTAssertTrue(fishTuesday.contradicts(.excludedOn(day: .selected([.tuesday]), matcher: .tag(.fish))))
+        XCTAssertTrue(
+            RuleConstraint.maximumPerWeek(matcher: .tag(.fish), count: 0)
+                .contradicts(.minimumPerWeek(matcher: .tag(.fish), count: 1))
+        )
+        XCTAssertTrue(
+            RuleConstraint.minimumPerWeek(matcher: .ingredient("laks"), count: 2)
+                .contradicts(.excludedOn(day: .everyDay, matcher: .ingredient("laks")))
+        )
+        XCTAssertTrue(
+            RuleConstraint.excludedOn(day: .everyDay, matcher: .tag(.soup))
+                .contradicts(.requiredEvery(weeks: 3, matcher: .tag(.soup)))
+        )
+        XCTAssertTrue(
+            RuleConstraint.requiredEvery(weeks: 3, matcher: .tag(.soup))
+                .contradicts(.maximumPerWeek(matcher: .tag(.soup), count: 0))
+        )
+        XCTAssertFalse(
+            RuleConstraint.excludedOn(day: .weekdays, matcher: .tag(.fish))
+                .contradicts(.minimumPerWeek(matcher: .tag(.fish), count: 1)),
+            "The weekend is still open"
+        )
+        XCTAssertTrue(
+            RuleConstraint.dinnerMode(day: .selected([.friday]), mode: .takeaway)
+                .contradicts(.dinnerMode(day: .day(.friday), mode: .away))
+        )
+    }
+
+    func testCoversAnswersForEveryScope() {
+        for day in Weekday.allCases {
+            for scope in DayScope.selectableCases + [.selected([.monday, .thursday])] {
+                XCTAssertEqual(scope.covers(day), scope.days().contains(day), "\(scope.id) on \(day)")
+            }
+        }
     }
 
     // MARK: - Summaries

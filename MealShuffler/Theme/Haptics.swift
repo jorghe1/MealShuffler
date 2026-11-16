@@ -24,12 +24,13 @@ enum Haptics {
         ShuffleSound.land()
     }
 
-    /// Ticking something off in the shop.
+    /// A small thing done by hand: an item ticked off, a day locked or unlocked, a child's
+    /// vote.
     static func check() {
         UISelectionFeedbackGenerator().selectionChanged()
     }
 
-    /// A meal finished and recorded, or a whole week drawn.
+    /// A meal finished and recorded, a whole week drawn, or something saved.
     static func success() {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }

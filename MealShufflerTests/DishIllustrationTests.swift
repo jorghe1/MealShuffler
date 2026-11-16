@@ -144,6 +144,14 @@ final class DishIllustrationTests: XCTestCase {
         XCTAssertEqual(DishForm.form(name: "Mormors søndagsmiddag", tags: [.quick]), .plate)
     }
 
+    /// The share poster passes the dish's name with its tags. The name has to win, or a fish
+    /// gratin drawn as a baking dish in the app becomes a fish fillet on the poster.
+    func testNameBeatsProteinTagsAsOnThePoster() {
+        XCTAssertEqual(DishForm.form(name: "Fiskegrateng", tags: [.fish]), .casserole)
+        XCTAssertEqual(DishForm.form(name: "Fish gratin", tags: [.fish]), .casserole)
+        XCTAssertEqual(DishForm.form(name: "", tags: [.fish]), .fishFillet)
+    }
+
     func testColoursFollowTheIngredients() {
         guard let salmon = meal("Baked salmon with roasted vegetables"),
               let cod = meal("Pan-fried cod with potatoes"),

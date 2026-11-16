@@ -106,7 +106,7 @@ struct WeekPlanView: View {
     private func offerPhotoAfterCooking() {
         guard let session = lastCookedSession else { return }
         lastCookedSession = nil
-        if store.isCompleted(on: session.day), store.meal(id: session.meal.id)?.photoName == nil {
+        if store.isCompleted(on: session.day), store.claimPhotoOffer(for: session.meal) {
             sheet = .photo(session.meal)
         }
     }
@@ -117,8 +117,10 @@ struct WeekPlanView: View {
         router.showsNextWeek ? WeekAnchor.startOfNextWeek(after: store.plan.startDate) : store.plan.startDate
     }
 
+    /// The ISO week, as on a Norwegian calendar and as the even/odd-week home patterns count
+    /// it, whatever calendar the phone is set to.
     private func weekNumber(of start: Date) -> Int {
-        Calendar.current.component(.weekOfYear, from: start)
+        HomePattern.isoWeekNumber(of: start)
     }
 
     private var header: some View {
@@ -177,7 +179,6 @@ struct WeekPlanView: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             if store.canUndo {
                 Button {
-                    Haptics.check()
                     withAnimation(reduceMotion ? nil : .snappy) { store.undoLastChange() }
                 } label: {
                     Image(systemName: "arrow.uturn.backward")
@@ -347,7 +348,9 @@ struct WeekPlanView: View {
                     Label(item.isLocked ? L10n.string("Unlock") : L10n.string("Lock"),
                           systemImage: item.isLocked ? "lock.open" : "lock.fill")
                 }
-                .tint(AppTheme.accent)
+                // Swipe labels are always white: the fixed swipe colours keep them readable in
+                // dark mode, where `accent` is a light green.
+                .tint(AppTheme.swipeAction)
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -357,13 +360,13 @@ struct WeekPlanView: View {
                 } label: {
                     Label("New dinner", systemImage: "shuffle")
                 }
-                .tint(AppTheme.accent)
+                .tint(AppTheme.swipeAction)
                 Button {
                     sheet = .picker(day, nextWeek: nextWeek)
                 } label: {
                     Label("Choose", systemImage: "hand.tap")
                 }
-                .tint(AppTheme.muted)
+                .tint(AppTheme.swipeActionNeutral)
             }
         }
     }
@@ -513,7 +516,7 @@ struct WeekPlanView: View {
             WeekShareView(nextWeek: nextWeek).environment(store)
         case .photo(let meal):
             DinnerPhotoSheet(meal: meal).environment(store)
-                .presentationDetents([.medium])
+                .presentationDetents([.medium, .large])
         case .rules:
             NavigationStack {
                 RulesView()
@@ -559,8 +562,9 @@ struct WeekPlanView: View {
             if let meal {
                 Haptics.success()
                 store.markCooked(meal, on: day)
-                // The cheapest moment to get a real picture of the family's own dinner.
-                if store.meal(id: meal.id)?.photoName == nil { sheet = .photo(meal) }
+                // The cheapest moment to get a real picture of the family's own dinner. Asked
+                // once per dish, so cooking a favourite every week does not ask every week.
+                if store.claimPhotoOffer(for: meal) { sheet = .photo(meal) }
             }
         case .clearCooked:
             store.clearCompletion(on: day)
@@ -598,55 +602,81 @@ private struct TonightCard: View {
     let toggleLock: () -> Void
     /// Grows with the text, up to a point: the picture belongs to the card, it is not the card.
     @ScaledMetric(relativeTo: .title3) private var artworkSize: CGFloat = 88
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var opensRecipe: Bool { item.kind == .meal && meal != nil }
 
     /// The picture sits beside the dinner rather than above it. As a 132pt banner it made the
-    /// card about 280pt tall -- half the week's first screen for one day.
+    /// card about 280pt tall -- half the week's first screen for one day. At accessibility
+    /// text sizes the text gets the full width under the picture instead: beside a 120pt
+    /// picture and the lock it had room for a word or two per line.
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Space.m) {
-            HStack(alignment: .top, spacing: AppTheme.Space.m) {
-                Button(action: opensRecipe ? openRecipe : change) {
-                    MealArtwork(meal: item.kind == .meal ? meal : nil, fallbackEmoji: DayRow.fallbackSymbol(for: item, meal: meal))
-                        .frame(width: min(artworkSize, 120), height: min(artworkSize, 120))
-                        .clipShape(RoundedRectangle(cornerRadius: AppTheme.controlRadius, style: .continuous))
+            if dynamicTypeSize.isAccessibilitySize {
+                HStack(alignment: .top, spacing: AppTheme.Space.m) {
+                    artwork
+                    Spacer(minLength: 0)
+                    lock
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(opensRecipe ? L10n.string("Open the recipe") : L10n.string("Change"))
-
-                VStack(alignment: .leading, spacing: AppTheme.Space.xs) {
-                    Text("Tonight").eyebrowStyle()
-                    Text(DayRow.title(for: item, meal: meal))
-                        .font(AppTheme.Typography.section).foregroundStyle(AppTheme.ink)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text([DayRow.metadata(for: item, meal: meal), cook.map { L10n.string("%@ cooks", $0) }]
-                            .compactMap { $0 }.joined(separator: " · "))
-                        .font(.subheadline).foregroundStyle(AppTheme.muted)
-                    if let badge { RuleBadge(text: badge) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if !isCompleted {
-                    LockButton(isLocked: item.isLocked, dayName: day.name, toggle: toggleLock)
-                        .accessibilityIdentifier("week.tonight.lock")
+                details
+            } else {
+                HStack(alignment: .top, spacing: AppTheme.Space.m) {
+                    artwork
+                    details
+                    lock
                 }
             }
-            HStack(spacing: AppTheme.Space.s) {
-                if isCompleted {
-                    Label("Cooked", systemImage: "checkmark.seal.fill")
-                        .font(.headline).foregroundStyle(AppTheme.accent)
-                        .frame(maxWidth: .infinity, minHeight: AppTheme.tapTarget, alignment: .leading)
-                } else if opensRecipe {
-                    Button(action: startCooking) { Label("Start cooking", systemImage: "flame") }
-                        .buttonStyle(.primary)
-                }
-                Button(action: change) { Text("Change") }
-                    .buttonStyle(.secondary)
-            }
+            actions
         }
         .padding(AppTheme.Space.l)
         .mealCard()
+    }
+
+    private var artwork: some View {
+        Button(action: opensRecipe ? openRecipe : change) {
+            MealArtwork(meal: item.kind == .meal ? meal : nil, fallbackEmoji: DayRow.fallbackSymbol(for: item, meal: meal))
+                .frame(width: min(artworkSize, 120), height: min(artworkSize, 120))
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.controlRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(opensRecipe ? L10n.string("Open the recipe") : L10n.string("Change"))
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Space.xs) {
+            Text("Tonight").eyebrowStyle()
+            Text(DayRow.title(for: item, meal: meal))
+                .font(AppTheme.Typography.section).foregroundStyle(AppTheme.ink)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Text([DayRow.metadata(for: item, meal: meal), cook.map { L10n.string("%@ cooks", $0) }]
+                    .compactMap { $0 }.joined(separator: " · "))
+                .font(.subheadline).foregroundStyle(AppTheme.muted)
+            if let badge { RuleBadge(text: badge) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var lock: some View {
+        if !isCompleted {
+            LockButton(isLocked: item.isLocked, dayName: day.name, toggle: toggleLock)
+                .accessibilityIdentifier("week.tonight.lock")
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: AppTheme.Space.s) {
+            if isCompleted {
+                Label("Cooked", systemImage: "checkmark.seal.fill")
+                    .font(.headline).foregroundStyle(AppTheme.accent)
+                    .frame(maxWidth: .infinity, minHeight: AppTheme.tapTarget, alignment: .leading)
+            } else if opensRecipe {
+                Button(action: startCooking) { Label("Start cooking", systemImage: "flame") }
+                    .buttonStyle(.primary)
+            }
+            Button(action: change) { Text("Change") }
+                .buttonStyle(.secondary)
+        }
     }
 }
 
@@ -666,6 +696,9 @@ struct DayRow: View {
     var isBusy = false
     let spin: Int
     let delay: Double
+    /// While the picture's reel spins, so the new dinner's name does not give the draw away
+    /// a second before the picture lands.
+    @State private var isRolling = false
     @ScaledMetric(relativeTo: .title3) private var dateColumn: CGFloat = 38
 
     var body: some View {
@@ -684,7 +717,8 @@ struct DayRow: View {
                 meal: item?.kind == .meal ? meal : nil,
                 fallbackEmoji: item.map { Self.fallbackSymbol(for: $0, meal: meal) } ?? "·",
                 spin: spin,
-                delay: delay
+                delay: delay,
+                isRolling: $isRolling
             )
 
             VStack(alignment: .leading, spacing: 3) {
@@ -694,6 +728,8 @@ struct DayRow: View {
                     .lineLimit(2)
                     .id(meal?.id.uuidString ?? item.map { "\($0.kind)" } ?? "none")
                     .transition(.push(from: .top))
+                    .opacity(isRolling ? 0.25 : 1)
+                    .animation(.easeOut(duration: 0.15), value: isRolling)
                 // The rule badge and the facts both: a day a rule decided used to lose its time,
                 // portions and cook. The badge keeps its size; the facts give way first.
                 HStack(spacing: AppTheme.Space.xs) {
@@ -787,6 +823,11 @@ private struct ReelThumbnail: View {
     let fallbackEmoji: String
     let spin: Int
     let delay: Double
+    /// True from the first face to the landing, for the row to fade its title meanwhile.
+    @Binding var isRolling: Bool
+
+    /// What the reel spins through before it lands on the day's own picture.
+    static let faces = ["🍕", "🌮", "🐟", "🍝", "🥗", "🍛", "🍲", "🥘", "🍗", "🍜", "🥙", "🍔", "🥣", "🍤", "🌯", "🥞"]
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var face: String?
@@ -809,27 +850,34 @@ private struct ReelThumbnail: View {
         .background(face == nil ? Color.clear : AppTheme.artworkPaper)
         .clipShape(RoundedRectangle(cornerRadius: AppTheme.chipRadius, style: .continuous))
         .onChange(of: spin) { _, _ in roll() }
-        .onDisappear { rolling?.cancel() }
+        .onDisappear {
+            rolling?.cancel()
+            isRolling = false
+        }
         .accessibilityHidden(true)
     }
 
     private func roll() {
         rolling?.cancel()
         guard !reduceMotion else { return }
+        isRolling = true
         rolling = Task { @MainActor in
             // Later days roll longer, so the week lands from the top down.
             let steps = 7 + Int((delay / 0.09).rounded())
             for step in 0..<steps {
-                var next = SlotReel.faces.randomElement() ?? fallbackEmoji
+                var next = Self.faces.randomElement() ?? fallbackEmoji
+                // A repeated face would not move, and a reel that stalls reads as broken.
                 if next == face {
-                    next = SlotReel.faces[((SlotReel.faces.firstIndex(of: next) ?? 0) + 1) % SlotReel.faces.count]
+                    next = Self.faces[((Self.faces.firstIndex(of: next) ?? 0) + 1) % Self.faces.count]
                 }
                 withAnimation(.linear(duration: 0.06)) { face = next }
                 // Slows towards the end, like a reel settling.
                 try? await Task.sleep(for: .milliseconds(45 + step * 6))
+                // A newer roll has taken over and keeps `isRolling` set.
                 if Task.isCancelled { return }
             }
             withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { face = nil }
+            isRolling = false
             Haptics.land()
         }
     }
@@ -862,6 +910,11 @@ struct DaySheet: View {
     private var isToday: Bool { !nextWeek && Calendar.current.isDateInToday(date) }
     private var isPast: Bool { !nextWeek && date < Calendar.current.startOfDay(for: .now) }
     private var isCompleted: Bool { !nextWeek && store.isCompleted(on: day) }
+    /// A day still to come and not yet cooked: the only kind whose dinner can change.
+    private var canChange: Bool { !isPast && !isCompleted }
+
+    /// The replacements narrower than "something else", gathered in one menu.
+    private static let narrowerIntents: [MealSwapIntent] = [.quicker, .cheaper, .favorite]
 
     var body: some View {
         NavigationStack {
@@ -895,8 +948,17 @@ struct DaySheet: View {
                 if !isPast && !isCompleted {
                     Section("Change the dinner") {
                         Button { perform(.choose) } label: { Label("Choose a dinner", systemImage: "hand.tap") }
-                        ForEach(MealSwapIntent.allCases) { intent in
-                            Button { perform(.replace(intent)) } label: { Label(intent.name, systemImage: intent.symbol) }
+                        Button { perform(.replace(.different)) } label: {
+                            Label(MealSwapIntent.different.name, systemImage: MealSwapIntent.different.symbol)
+                        }
+                        // Seven rows for one decision was a list to read. The narrower asks wait
+                        // in one menu; "surprise me" said nothing "something else" does not.
+                        Menu {
+                            ForEach(Self.narrowerIntents) { intent in
+                                Button { perform(.replace(intent)) } label: { Label(intent.name, systemImage: intent.symbol) }
+                            }
+                        } label: {
+                            Label("More like…", systemImage: "line.3.horizontal.decrease.circle")
                         }
                         // Only days the store will swap with: a dinner to cook on both sides, not
                         // yet cooked. The others used to be offered and then refused in an alert.
@@ -937,23 +999,31 @@ struct DaySheet: View {
                     }
                 }
 
-                Section {
-                    Button { perform(.planDay) } label: { Label("Plan this day", systemImage: "person.2") }
-                    if let item {
-                        Button { perform(.toggleLock) } label: {
-                            Label(item.isLocked ? L10n.string("Unlock this day") : L10n.string("Lock this day"),
-                                  systemImage: item.isLocked ? "lock.open" : "lock")
+                if canChange || meal != nil {
+                    Section {
+                        // A day gone or cooked has nothing left to plan or lock, as its row says
+                        // by not showing the lock.
+                        if canChange {
+                            Button { perform(.planDay) } label: { Label("Plan this day", systemImage: "slider.horizontal.3") }
+                            if let item {
+                                Button { perform(.toggleLock) } label: {
+                                    Label(item.isLocked ? L10n.string("Unlock this day") : L10n.string("Lock this day"),
+                                          systemImage: item.isLocked ? "lock.open" : "lock")
+                                }
+                            }
+                        }
+                        if let meal {
+                            let favorite = store.favoriteMealIDs.contains(meal.id)
+                            Button { perform(.toggleFavorite) } label: {
+                                Label(favorite ? L10n.string("Remove favorite") : L10n.string("Mark as favorite"),
+                                      systemImage: favorite ? "heart.slash" : "heart")
+                            }
+                        }
+                    } footer: {
+                        if canChange {
+                            Text("Plan this day covers who is eating, portions, a time limit, takeaway, leftovers or nobody home.")
                         }
                     }
-                    if let meal {
-                        let favorite = store.favoriteMealIDs.contains(meal.id)
-                        Button { perform(.toggleFavorite) } label: {
-                            Label(favorite ? L10n.string("Remove family favorite") : L10n.string("Family favorite"),
-                                  systemImage: favorite ? "heart.slash" : "heart")
-                        }
-                    }
-                } footer: {
-                    Text("Plan this day covers who is eating, portions, a time limit, takeaway, leftovers or nobody home.")
                 }
 
                 if !nextWeek, let item, item.kind == .meal, meal != nil, !isUpcoming {
@@ -1049,7 +1119,7 @@ struct DayContextEditor: View {
                         ))
                     }
                     if context.mode != .away {
-                    Stepper(L10n.string("%ld people eating", context.diners), value: $context.diners, in: 1...20)
+                    Stepper(L10n.string("%ld at dinner", context.diners), value: $context.diners, in: 1...20)
                     Picker("Portion size", selection: Binding(get: { context.portionScale ?? 1 }, set: { context.portionScale = $0 })) {
                         Text("Half portions").tag(0.5)
                         Text("Three-quarter portions").tag(0.75)
@@ -1168,7 +1238,7 @@ struct MealDetailView: View {
                         .font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.accent)
                     }
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Ingredients").font(.title3.bold())
+                        Text("Ingredients").font(AppTheme.Typography.section)
                         Stepper(L10n.portions(servings), value: $servings, in: 0.5...40, step: 0.5)
                         ForEach(meal.ingredients) { ingredient in
                             HStack {
@@ -1182,7 +1252,7 @@ struct MealDetailView: View {
                     }
                     if !meal.instructions.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("Instructions").font(.title3.bold())
+                            Text("Instructions").font(AppTheme.Typography.section)
                             ForEach(Array(meal.instructions.enumerated()), id: \.offset) { index, instruction in
                                 HStack(alignment: .top, spacing: 10) {
                                     Text("\(index + 1)").font(.caption.bold())

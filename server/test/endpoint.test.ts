@@ -195,3 +195,45 @@ test("budget service failures are availability errors, not daily-limit claims", 
   assert.equal(response.status, 503);
   assert.equal((await response.json() as { code: string }).code, "unavailable");
 });
+
+test("the bare address leads to the support page", async () => {
+  const response = await handleRequest(new Request("https://example.com/"), env);
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("location"), "/support");
+});
+
+test("a link that fails says how, in a code the app can translate", async () => {
+  const realFetch = globalThis.fetch;
+  const cases: [Response, number, string][] = [
+    [new Response("gone", { status: 404, headers: { "content-type": "text/html" } }), 502, "page_unreachable"],
+    [new Response("%PDF", { status: 200, headers: { "content-type": "application/pdf" } }), 415, "not_a_page"],
+    [new Response("<html>", { status: 200, headers: { "content-type": "text/html", "content-length": "9000000" } }), 413, "page_too_large"],
+  ];
+  try {
+    for (const [page, status, code] of cases) {
+      globalThis.fetch = (async () => page) as typeof fetch;
+      const response = await handleRequest(request({ url: "https://matprat.no/oppskrift" }), env,
+        async () => { throw new Error("must not call model"); });
+      assert.equal(response.status, status, code);
+      assert.equal((await response.json() as { code: string }).code, code);
+    }
+    globalThis.fetch = (async () => { throw new Error("timeout"); }) as typeof fetch;
+    const slow = await handleRequest(request({ url: "https://matprat.no/oppskrift" }), env);
+    assert.equal(slow.status, 504);
+    assert.equal((await slow.json() as { code: string }).code, "page_unreachable");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("a request that is too large keeps its own code", async () => {
+  const response = await handleRequest(request({ text: "x" }, { "content-type": "application/json", "content-length": "99000000" }), env);
+  assert.equal(response.status, 413);
+  assert.equal((await response.json() as { code: string }).code, "too_large");
+});
+
+test("the retired single-image fields are refused rather than ignored", async () => {
+  const response = await handleRequest(request({ imageBase64: "AAAA", imageMediaType: "image/jpeg" }), env,
+    async () => { throw new Error("must not call model"); });
+  assert.equal(response.status, 400);
+});

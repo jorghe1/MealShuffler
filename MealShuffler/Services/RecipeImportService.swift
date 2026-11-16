@@ -41,6 +41,9 @@ enum RecipeImportError: LocalizedError {
     case invalidURL
     case recipeNotFound
     case unreadableImage
+    /// Pasted or shared text in which nothing looked like a recipe. Not "on this page":
+    /// there was no page.
+    case unreadableText
     /// The extraction service explained itself; prefer its wording to a status code.
     case service(String)
 
@@ -49,6 +52,7 @@ enum RecipeImportError: LocalizedError {
         case .invalidURL: L10n.string("The link is not valid.")
         case .recipeNotFound: L10n.string("No structured recipe was found on this page.")
         case .unreadableImage: L10n.string("Could not read text from the image.")
+        case .unreadableText: L10n.string("No recipe could be read from that text.")
         case .service(let message): message
         }
     }
@@ -59,9 +63,11 @@ enum RecipeImportError: LocalizedError {
 /// The seam a server-side extractor slots into. The local implementations below stay useful
 /// as a fast path even once one exists: structured markup is instant and free, and a service
 /// outage should degrade import rather than break it.
+///
+/// Links only. Photos and text have their own paths in `RecipeCapture`, which send every
+/// page of a scan together and keep the service's explanation when nothing could read it.
 protocol RecipeExtractor: Sendable {
     func extract(from url: URL) async throws -> ImportedRecipeDraft
-    func extract(fromImage data: Data) async throws -> ImportedRecipeDraft
 }
 
 /// Tries each extractor in turn, returning the first draft one produces.
@@ -70,10 +76,6 @@ struct ChainedRecipeExtractor: RecipeExtractor {
 
     func extract(from url: URL) async throws -> ImportedRecipeDraft {
         try await first { try await $0.extract(from: url) }
-    }
-
-    func extract(fromImage data: Data) async throws -> ImportedRecipeDraft {
-        try await first { try await $0.extract(fromImage: data) }
     }
 
     private func first(
@@ -101,34 +103,33 @@ struct ChainedRecipeExtractor: RecipeExtractor {
 struct RecipeImportService: RecipeExtractor {
     /// Identifies the app to publishers. Several reject the default URLSession agent
     /// outright, which read as "no recipe found" rather than as a refusal.
-    private static let userAgent =
-        "MealShuffler/1.0 (+https://mealshuffler.no) URLSession"
+    private static let userAgent = "MealShuffler/1.0 (recipe import; iOS)"
+
+    /// A response larger than this is not a recipe page worth parsing.
+    private static let maximumPageBytes = 5_000_000
 
     func extract(from url: URL) async throws -> ImportedRecipeDraft {
         try await importRecipe(from: url)
     }
 
-    func extract(fromImage data: Data) async throws -> ImportedRecipeDraft {
-        try await RecipeOCRService().recognizeRecipe(from: data)
-    }
-
-    func importRecipe(from url: URL) async throws -> ImportedRecipeDraft {
-        guard url.scheme?.lowercased() == "https" else { throw RecipeImportError.invalidURL }
+    func importRecipe(from sharedURL: URL) async throws -> ImportedRecipeDraft {
+        guard sharedURL.scheme?.lowercased() == "https" else { throw RecipeImportError.invalidURL }
+        // Click tracking is not part of the recipe's address, and the address is what gets
+        // saved and later shared.
+        let url = RecipeURLIdentity.cleaned(sharedURL)
         var request = URLRequest(url: url)
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 20
 
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        // One read of the whole body. Appending it a byte at a time cost a suspension per byte.
+        let (data, response) = try await URLSession.shared.data(for: request)
         let http = response as? HTTPURLResponse
         if let http, !(200...299).contains(http.statusCode) {
             throw URLError(.badServerResponse)
         }
-        // A response larger than this is not a recipe page worth parsing.
-        var data = Data()
-        for try await byte in bytes {
-            if data.count >= 5_000_000 { throw RecipeImportError.recipeNotFound }
-            data.append(byte)
+        if response.expectedContentLength > Int64(Self.maximumPageBytes) || data.count > Self.maximumPageBytes {
+            throw RecipeImportError.recipeNotFound
         }
 
         guard let html = Self.decodeHTML(data, response: http) else {
@@ -230,7 +231,9 @@ struct RecipeImportService: RecipeExtractor {
         let parsed = IngredientParser.parse(lines: ingredientLines)
         // Tagged locally so an imported recipe is visible to rules straight away. Without
         // this, "fish on Tuesday" could never match anything the household brought in.
-        let tags = RecipeClassifier.tags(name: name, ingredients: parsed.map(\.name))
+        // The time only when the page gave one: the default 30 minutes must not earn "quick".
+        let tags = RecipeClassifier.tags(name: name, ingredients: parsed.map(\.name),
+                                         prepMinutes: prepMinutes > 0 ? prepMinutes : nil)
         return ImportedRecipeDraft(
             name: name,
             subtitle: subtitle,
@@ -258,11 +261,41 @@ struct RecipeImportService: RecipeExtractor {
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return fallback ?? L10n.string("From the web") }
-        if let sentenceEnd = cleaned.firstIndex(where: { ".!?".contains($0) }) {
-            let sentence = String(cleaned[..<sentenceEnd])
-            if sentence.count >= 12 { return sentence }
+        if let sentence = firstSentence(in: cleaned), sentence.count >= 12 {
+            return sentence
         }
         return cleaned.count > 90 ? String(cleaned.prefix(90)) + "…" : cleaned
+    }
+
+    /// Abbreviations a sentence does not end after, even before a capital letter.
+    private static let abbreviations: Set<String> = [
+        "ca", "f.eks", "bl.a", "min", "nr", "evt", "etc", "approx", "e.g", "i.e"
+    ]
+
+    /// The first sentence, without its closing mark, or nil when there is no clear end.
+    ///
+    /// Cutting at the first full stop turned "Denne retten tar ca. 30 minutter." into
+    /// "Denne retten tar ca". A sentence ends at ".", "!" or "?" followed by the end of the
+    /// text or by a space and a capital letter, and never after a known abbreviation.
+    static func firstSentence(in text: String) -> String? {
+        let characters = Array(text)
+        for (offset, character) in characters.enumerated() where ".!?".contains(character) {
+            let rest = characters[(offset + 1)...]
+            var ends = rest.isEmpty
+            if !ends, let next = rest.first, next.isWhitespace,
+               let letter = rest.first(where: { !$0.isWhitespace }), letter.isUppercase {
+                ends = true
+            }
+            guard ends else { continue }
+            let sentence = String(characters[..<offset])
+            if character == "." {
+                let lastWord = sentence.split(whereSeparator: \.isWhitespace).last
+                    .map { String($0).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "(\"'«")) } ?? ""
+                if abbreviations.contains(lastWord) { continue }
+            }
+            return sentence
+        }
+        return nil
     }
 
     static func titleTag(in html: String) -> String? {
@@ -279,14 +312,10 @@ struct RecipeImportService: RecipeExtractor {
     /// Deliberately shallow: a simple text node or a `content` attribute. Anything richer is
     /// the service's job, not a regex's.
     static func microdataValues(in html: String, property: String) -> [String] {
-        let patterns = [
-            "<[^>]+itemprop=[\"']\(property)[\"'][^>]*content=[\"']([^\"']+)[\"'][^>]*>",
-            "<[^>]+itemprop=[\"']\(property)[\"'][^>]*>([^<]{2,400})<"
-        ]
+        let regexes = microdataRegexes[property] ?? microdataPatterns(for: property)
         var found: [String] = []
         var seen = Set<String>()
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
+        for regex in regexes {
             for match in regex.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
                 guard let range = Range(match.range(at: 1), in: html) else { continue }
                 let value = decodingEntities(String(html[range]))
@@ -297,6 +326,24 @@ struct RecipeImportService: RecipeExtractor {
         }
         return found
     }
+
+    /// The `content` attribute first, then a simple text node.
+    private static func microdataPatterns(for property: String) -> [NSRegularExpression] {
+        [
+            "<[^>]+itemprop=[\"']\(property)[\"'][^>]*content=[\"']([^\"']+)[\"'][^>]*>",
+            "<[^>]+itemprop=[\"']\(property)[\"'][^>]*>([^<]{2,400})<"
+        ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+    }
+
+    /// Compiled once for the properties the import reads, rather than twice per property
+    /// per page.
+    private static let microdataRegexes: [String: [NSRegularExpression]] = {
+        let properties = ["recipeIngredient", "recipeInstructions", "name", "totalTime", "prepTime",
+                          "cookTime", "description", "recipeYield"]
+        var regexes: [String: [NSRegularExpression]] = [:]
+        for property in properties { regexes[property] = microdataPatterns(for: property) }
+        return regexes
+    }()
 
     /// The page's own hero image. Real photography for no picker, no upload and no storage.
     static func heroImageURL(in html: String, pageURL: URL) -> URL? {
@@ -451,14 +498,19 @@ struct RecipeImportService: RecipeExtractor {
         let parts = value.split(separator: "T", maxSplits: 1, omittingEmptySubsequences: false)
         let datePart = parts.count > 1 ? String(parts[0]) : ""
         let timePart = parts.count > 1 ? String(parts[1]) : value
-        let days = captureNumber(in: datePart, pattern: #"(\d+)D"#) ?? 0
-        let hours = captureNumber(in: timePart, pattern: #"(\d+)H"#) ?? 0
-        let minutes = captureNumber(in: timePart, pattern: #"(\d+)M"#) ?? 0
+        let days = captureNumber(in: datePart, regex: daysRegex) ?? 0
+        let hours = captureNumber(in: timePart, regex: hoursRegex) ?? 0
+        let minutes = captureNumber(in: timePart, regex: minutesRegex) ?? 0
         return days * 1440 + hours * 60 + minutes
     }
 
-    static func captureNumber(in value: String, pattern: String) -> Int? {
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+    private static let daysRegex = try? NSRegularExpression(pattern: #"(\d+)D"#)
+    private static let hoursRegex = try? NSRegularExpression(pattern: #"(\d+)H"#)
+    private static let minutesRegex = try? NSRegularExpression(pattern: #"(\d+)M"#)
+    private static let numberRegex = try? NSRegularExpression(pattern: #"(\d+)"#)
+
+    static func captureNumber(in value: String, regex: NSRegularExpression?) -> Int? {
+        guard let regex,
               let match = regex.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
               let range = Range(match.range(at: 1), in: value) else { return nil }
         return Int(value[range])
@@ -475,7 +527,7 @@ struct RecipeImportService: RecipeExtractor {
         }
         if let number = value as? Int { return max(number, 1) }
         let text = (value as? String) ?? (value as? [String])?.first ?? ""
-        return captureNumber(in: text, pattern: #"(\d+)"#) ?? 0
+        return captureNumber(in: text, regex: numberRegex) ?? 0
     }
 
     /// Flattens `HowToStep` and `HowToSection` alike.
@@ -512,14 +564,6 @@ struct RecipeOCRService: RecipeExtractor {
         throw RecipeImportError.invalidURL
     }
 
-    func extract(fromImage data: Data) async throws -> ImportedRecipeDraft {
-        try await recognizeRecipe(from: data)
-    }
-
-    func recognizeRecipe(from data: Data) async throws -> ImportedRecipeDraft {
-        try Self.draft(from: try await recognisedLines(from: data))
-    }
-
     /// A recipe spread across several scanned pages.
     ///
     /// Each page's lines keep their position within the page, offset by the page number, so
@@ -552,7 +596,12 @@ struct RecipeOCRService: RecipeExtractor {
             DispatchQueue.global(qos: .userInitiated).async {
                 let request = VNRecognizeTextRequest()
                 request.recognitionLevel = .accurate
-                request.recognitionLanguages = languages
+                // Only languages this device's Vision can read: Norwegian is not offered on
+                // every iOS version, and asking for one it lacks is not something to rely on.
+                // Read after the level is set, because the supported list depends on it.
+                let supported = (try? request.supportedRecognitionLanguages()) ?? []
+                let usable = languages.filter { supported.contains($0) }
+                request.recognitionLanguages = usable.isEmpty ? ["en-US"] : usable
                 request.usesLanguageCorrection = true
                 do {
                     // `perform` both calls each request's completion handler and rethrows the
@@ -632,15 +681,16 @@ struct RecipeOCRService: RecipeExtractor {
         let parsed = IngredientParser.parse(lines: structured.ingredientLines)
         let sourceText = ordered.map(\.text).joined(separator: "\n")
         let metadata = RecipeTextStructurer.metadata(in: sourceText)
+        let tags = RecipeClassifier.tags(name: title, ingredients: parsed.map(\.name), prepMinutes: metadata.minutes)
         return ImportedRecipeDraft(
             name: title,
             subtitle: L10n.string("Imported from photo – check the text before saving"),
-            emoji: RecipeClassifier.emoji(for: RecipeClassifier.tags(name: title, ingredients: parsed.map(\.name))),
+            emoji: RecipeClassifier.emoji(for: tags),
             prepMinutes: metadata.minutes ?? 30,
             servings: metadata.servings ?? 4,
             ingredientLines: structured.ingredientLines,
             instructions: structured.instructions,
-            tags: RecipeClassifier.tags(name: title, ingredients: parsed.map(\.name)),
+            tags: tags,
             parsedIngredients: parsed,
             needsReview: true,
             source: .photo,
@@ -793,7 +843,26 @@ enum IngredientParser {
         ("kyllingbuljong", .pantry), ("fiskebuljong", .pantry),
         ("beef stock", .pantry), ("oksebuljong", .pantry),
         ("cream of tartar", .pantry), ("ice cream", .frozen), ("iskrem", .frozen),
-        ("bread crumbs", .pantry), ("breadcrumbs", .pantry), ("griljermel", .pantry)
+        ("bread crumbs", .pantry), ("breadcrumbs", .pantry), ("griljermel", .pantry),
+        // Compounds the prefix and suffix matching below would otherwise send to the
+        // counter of the word they start or end with.
+        ("buljong", .pantry), ("brødrasp", .pantry), ("potetmel", .pantry),
+        ("tomatpuré", .pantry), ("tomatpure", .pantry), ("tomatsaus", .pantry),
+        ("hermetiske tomater", .pantry), ("hakkede tomater", .pantry),
+        ("kikerter", .pantry), ("chickpeas", .pantry),
+        ("pepperkorn", .pantry), ("peppercorn", .pantry), ("cayenne", .pantry), ("sitronpepper", .pantry)
+    ]
+
+    /// Words that start with a keyword without being that food: "minced garlic" is garlic.
+    private static let notCompounds: Set<String> = ["minced", "creamy"]
+
+    /// Keywords shorter than four letters that still end Norwegian compounds: rødløk,
+    /// vårløk, blomkål, rosenkål.
+    private static let suffixKeywords: Set<String> = ["løk", "kål"]
+
+    /// Words that make "pepper" the ground spice rather than the vegetable.
+    private static let spicePepperWords: Set<String> = [
+        "salt", "sort", "svart", "hvit", "black", "white", "kvernet", "nykvernet", "ground"
     ]
 
     private static let aisleKeywords: [(aisle: GroceryAisle, words: [String])] = [
@@ -805,7 +874,8 @@ enum IngredientParser {
                   "parmesan", "mozzarella", "feta", "cheddar"]),
         (.bread, ["brød", "deig", "lefse", "pita", "rundstykker", "bread", "dough", "tortilla",
                   "wrap", "wraps", "bun", "buns", "baguette"]),
-        (.produce, ["løk", "potet", "tomat", "salat", "agurk", "sitron", "lime", "gulrot", "brokkoli",
+        (.produce, ["løk", "potet", "poteter", "tomat", "tomater", "salat", "agurk", "sitron", "lime",
+                    "gulrot", "gulrøtter", "brokkoli",
                     "spinat", "kål", "hvitløk", "paprika", "sopp", "eple", "banan",
                     "onion", "potato", "tomato", "lettuce", "cucumber", "lemon", "carrot", "broccoli",
                     "spinach", "cabbage", "garlic", "pepper", "mushroom", "apple", "banana"])
@@ -817,15 +887,36 @@ enum IngredientParser {
         for override in aisleOverrides where value.contains(override.phrase) {
             return override.aisle
         }
-        // Whole-word matching: "butter" must not fire inside "butternut".
         let words = Set(
             value.split(whereSeparator: { !$0.isLetter && $0 != "-" })
                 .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "-")) }
         )
-        for entry in aisleKeywords where entry.words.contains(where: words.contains) {
-            return entry.aisle
+        // Pepper on its own, or ground, black or with salt, is the spice; "bell pepper" and
+        // "rød paprika" stay with the vegetables.
+        if words.contains("pepper"), words.count == 1 || !words.isDisjoint(with: spicePepperWords) {
+            return .pantry
+        }
+        for entry in aisleKeywords {
+            let found = entry.words.contains(where: { keyword in
+                words.contains(where: { word in keywordMatches(word, keyword: keyword) })
+            })
+            if found { return entry.aisle }
         }
         return .pantry
+    }
+
+    /// Whole words, and for longer keywords also the start or end of a word.
+    ///
+    /// Whole-word matching alone sent most Norwegian dinners to the pantry: compounds and
+    /// plurals (kyllingfilet, laksefilet, matfløte, poteter) never equal their keyword.
+    /// "butter" still must not fire inside "butternut"; that is in the overrides, which are
+    /// checked first.
+    private static func keywordMatches(_ word: String, keyword: String) -> Bool {
+        if word == keyword { return true }
+        if notCompounds.contains(word) { return false }
+        if suffixKeywords.contains(keyword) { return word.hasSuffix(keyword) }
+        guard keyword.count >= 4 else { return false }
+        return word.hasPrefix(keyword) || word.hasSuffix(keyword)
     }
 }
 

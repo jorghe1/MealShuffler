@@ -18,13 +18,19 @@ struct DeviceBackupDocument: FileDocument {
         var state = state
         state.repairOutOfRangeValues()
         self.state = state; self.files = files
-        try validate()
+        // The household's own state, on its way out: sizes only. Holding it to the rules for
+        // an untrusted import meant one recipe from an older build -- two ingredient lines
+        // sharing an id, a missing source photo -- left the household with no backup at all.
+        try validateSizes()
     }
 
     init(configuration: ReadConfiguration) throws { try self.init(wrapper: configuration.file) }
 
     init(wrapper: FileWrapper) throws {
-        guard let children = wrapper.fileWrappers, children.count == 2,
+        // The two children this app writes must be there; anything else beside them (a
+        // `.DS_Store` from a Mac, a note from a file manager) is ignored rather than making
+        // the backup unreadable.
+        guard let children = wrapper.fileWrappers,
               let data = children["state.json"]?.regularFileContents, data.count <= 100_000_000,
               let assets = children["files"]?.fileWrappers, assets.count <= 20_000 else { throw CocoaError(.fileReadCorruptFile) }
         state = try AppStateSnapshot.decoding(data)
@@ -40,20 +46,28 @@ struct DeviceBackupDocument: FileDocument {
         try validate()
     }
 
+    /// What a restore checks: the state's structure, as every decode does, and the sizes.
+    ///
+    /// Not the recipe checks written for libraries imported from elsewhere
+    /// (`RecipeLibraryArchive.validate`). A backup is this app's own household, and a recipe
+    /// an earlier build saved with two ingredient lines sharing an id, more than 200 steps or
+    /// a photo that has since gone is still that household's recipe.
     func validate() throws {
         try state.validateStructure()
+        try validateSizes()
+    }
+
+    /// Sizes and file names only.
+    func validateSizes() throws {
         let stateBytes = try JSONEncoder().encode(state).count
-        // The shape of the state itself is `validateStructure`'s job, above; only sizes here.
         guard stateBytes <= 100_000_000, files.count <= 20_000, files.keys.allSatisfy(Self.validName),
               files.values.reduce(0, { $0 + $1.count }) + stateBytes <= Self.maximumBytes else { throw CocoaError(.fileReadTooLarge) }
-        let photos = Dictionary(uniqueKeysWithValues: files.filter { $0.key.hasPrefix("library__source-") }.map { (String($0.key.dropFirst(9)), $0.value) })
-        try RecipeLibraryArchive(meals: state.customMeals, images: photos).validate()
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { try wrapper() }
 
     func wrapper() throws -> FileWrapper {
-        try validate()
+        try validateSizes()
         return FileWrapper(directoryWithFileWrappers: [
             "state.json": FileWrapper(regularFileWithContents: try JSONEncoder().encode(state)),
             "files": FileWrapper(directoryWithFileWrappers: files.mapValues { FileWrapper(regularFileWithContents: $0) })
@@ -251,7 +265,15 @@ struct DeviceBackupView: View {
     @State private var pending: DeviceBackupDocument?
     @State private var message: String?
     @State private var busy = false
-    @State private var recoveryFiles: [URL] = []
+    @State private var recoveryFiles: [RecoveryCopy] = []
+
+    /// A recovery package, named by when it was taken rather than by its file name.
+    private struct RecoveryCopy: Identifiable {
+        let url: URL
+        let created: Date
+        var id: URL { url }
+    }
+
     var body: some View {
         List {
             Section {
@@ -266,13 +288,10 @@ struct DeviceBackupView: View {
                 }.disabled(busy)
                 Button("Restore full backup") { importing = true }.disabled(busy)
                 Text("Includes plans, rules, household preferences, shopping progress, recipes, drafts, source photos, history and freezer batches. Restoring replaces household data on this device and keeps a recovery copy first.")
+            } footer: {
+                Text("Existing local drafts and captures are kept when restoring a backup.")
             }
-            Text("Existing local drafts and captures are kept when restoring a backup.").font(.caption)
-            Section("Recovery copies") {
-                ForEach(recoveryFiles, id: \.self) { url in
-                    ShareLink(item: url) { Text(url.lastPathComponent) }
-                }
-            }
+            if !recoveryFiles.isEmpty { recoverySection }
             if busy { ProgressView() }
             if let message { Text(message) }
         }.scrollContentBackground(.hidden).appBackground().navigationTitle("Full backups")
@@ -288,19 +307,54 @@ struct DeviceBackupView: View {
         }
         .confirmationDialog("Replace this device's household data?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
             Button("Restore backup", role: .destructive) {
-                guard let pending else { return }
-                do {
-                    try DeviceBackupDocument.retainRecovery(store.makeSnapshot())
-                    try pending.restore(into: store)
-                    message = L10n.string("Backup restored."); loadRecovery()
-                } catch { message = error.localizedDescription }
-                self.pending = nil
+                guard let backup = pending else { return }
+                pending = nil
+                restoreBackup(backup)
             }
             Button("Cancel", role: .cancel) { pending = nil }
         }
     }
+
+    /// Newest first, so the copy taken before the last restore is the one at the top.
+    private var recoverySection: some View {
+        Section("Recovery copies") {
+            ForEach(recoveryFiles) { copy in
+                ShareLink(item: copy.url) {
+                    Text(copy.created.formatted(date: .abbreviated, time: .shortened))
+                }
+            }
+        }
+    }
+
+    /// The recovery copy and the restore both write every photo, and run on the main actor
+    /// because the store does. Started after the spinner has had a chance to draw: run from
+    /// the button itself, the screen froze with no sign anything was happening.
+    @MainActor
+    private func restoreBackup(_ backup: DeviceBackupDocument) {
+        busy = true
+        message = nil
+        Task { @MainActor in
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(50))
+            do {
+                try DeviceBackupDocument.retainRecovery(store.makeSnapshot())
+                try backup.restore(into: store)
+                store.confirmation = L10n.string("Backup restored.")
+            } catch {
+                message = error.localizedDescription
+            }
+            loadRecovery()
+            busy = false
+        }
+    }
+
     private func loadRecovery() {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Recovery")
-        recoveryFiles = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        let keys: Set<URLResourceKey> = [.creationDateKey, .contentModificationDateKey]
+        let urls = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: Array(keys))) ?? []
+        recoveryFiles = urls.filter { $0.pathExtension == "mealbackup" }.map { url -> RecoveryCopy in
+            let values = try? url.resourceValues(forKeys: keys)
+            return RecoveryCopy(url: url, created: values?.creationDate ?? values?.contentModificationDate ?? .distantPast)
+        }.sorted { $0.created > $1.created }
     }
 }

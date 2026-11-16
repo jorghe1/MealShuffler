@@ -16,6 +16,7 @@ struct FamilyView: View {
     @State private var householdName = ""
     @State private var kidsMember: HouseholdMember?
     @State private var showingBoard = false
+    @State private var memberToRemove: HouseholdMember?
 
     private var enabledRules: [PlanningRule] { store.rules.filter(\.isEnabled) }
 
@@ -101,7 +102,9 @@ struct FamilyView: View {
         .fullScreenCover(isPresented: $showingBoard) {
             KitchenBoardView().environment(store)
         }
-        .alert("New family member", isPresented: $showingAddMember) {
+        .confirmMemberRemoval($memberToRemove) { store.removeHouseholdMember($0) }
+        // "Add member", not "New family member": it also reads right to someone living alone.
+        .alert("Add member", isPresented: $showingAddMember) {
             TextField("Name", text: $newMemberName)
             Button("Add") { store.addHouseholdMember(named: newMemberName); newMemberName = "" }
             Button("Cancel", role: .cancel) { newMemberName = "" }
@@ -143,7 +146,13 @@ struct FamilyView: View {
                 // The store never removes the owner; do not offer a swipe that does nothing.
                 .deleteDisabled(member.role == .owner)
             }
-            .onDelete(perform: store.removeHouseholdMembers)
+            // Removing someone also removes their tastes and any rule about their dislikes,
+            // which cannot be got back; a stray swipe used to do it without a word.
+            .onDelete { offsets in
+                if let index = offsets.first, store.household.members.indices.contains(index) {
+                    memberToRemove = store.household.members[index]
+                }
+            }
             Button { showingAddMember = true } label: {
                 Label("Add member", systemImage: "person.badge.plus")
             }

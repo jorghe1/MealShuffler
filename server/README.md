@@ -95,7 +95,7 @@ npm run check        # tsc --noEmit, then the unit tests
 npm run test:bundle  # run share-page tests against a real local Wrangler bundle
 ```
 
-The 49 tests cover malformed and ambiguous requests, the JSON-only content type, multi-page
+The 53 tests cover malformed and ambiguous requests, the JSON-only content type, multi-page
 forwarding, null amounts, invalid output and output clipping, rate limits and IPv6 /64 keying,
 actual body limits, the address rules, the redirect and size caps, the JSON-LD preference and the
 source fence — the parts that can be got wrong quietly — plus the public pages below: payload
@@ -141,8 +141,10 @@ X-Install-Id: <the app's DeviceIdentity UUID>
 { "url": "https://..." }
 { "text": "pasted recipe text" }
 { "images": [{ "data": "...", "mediaType": "image/jpeg" }], "text": "Optional context" }
-// The legacy imageBase64/imageMediaType pair is also accepted.
 ```
+
+The single-image `imageBase64`/`imageMediaType` pair was retired in November 2026: no shipped
+build ever sent it (0.7.1, the first build with a service address, sends `images`).
 
 A request accepts one source and optional text context with images or a URL. Up to five images
 are read together in page order. The app redraws photos in display orientation, resizes them to
@@ -197,8 +199,9 @@ under the minimum cacheable prefix, so a breakpoint there would do nothing but l
 If extraction quality disappoints, raise `effort` to `"medium"` in `src/index.ts` before
 reaching for anything else.
 
-**Choosing the model.** `EXTRACTION_MODEL` (a `[vars]` entry; default `claude-opus-5` in
-`src/index.ts`) picks the model without a code change. `eval/recipes-nb.json` holds 24
+**Choosing the model.** `EXTRACTION_MODEL` (a `[vars]` entry; the default in `src/index.ts` is
+the same `claude-haiku-5-5`, so a deploy that loses the variable does not move to a dearer
+model) picks the model without a code change. `eval/recipes-nb.json` holds 24
 Norwegian recipes with expected servings, ingredient counts, times and key amounts, and
 `node eval/run-eval.mjs <base url> <label>` scores a deployment against them (each recipe is one
 real model call, spaced for the rate limits; `--rescore <label>` re-scores a saved run). This
@@ -251,6 +254,11 @@ deployment. `DAILY_MODEL_CALL_LIMIT` defaults to 200 attempted calls per UTC day
 calls still consume a reservation. Invalid configuration or an unavailable budget service
 fails closed. This limits calls, not a precise currency amount: token usage still affects cost.
 The included migration creates `ModelBudget`; provision it along with the Worker before use.
+
+A link that cannot be read answers with a code of its own, because the status alone would be
+translated wrongly by the app: `page_unreachable` (502/504: not found, timed out, redirected too
+often), `not_a_page` (415) and `page_too_large` (413, as opposed to `too_large` for the request
+itself). `GET /` redirects to `/support`.
 
 Each production request logs only `event`, HTTP `status` and `durationMs`. Unexpected errors
 log their type/status, never recipe text, images, source URLs, IPs or request headers. Aggregate

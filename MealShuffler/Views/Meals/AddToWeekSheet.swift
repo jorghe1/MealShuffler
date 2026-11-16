@@ -29,6 +29,8 @@ struct AddToWeekSheet: View {
                     Text("The dinner is locked on the day you choose, so a shuffle leaves it there.")
                 }
             }
+            .scrollContentBackground(.hidden)
+            .appBackground()
             .navigationTitle("Add to the week")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -53,7 +55,7 @@ struct AddToWeekSheet: View {
             add(on: day, nextWeek: nextWeek)
         } label: {
             HStack(spacing: AppTheme.Space.m) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: AppTheme.Space.xxs) {
                     Text("\(day.name) · \(date.formatted(.dateTime.day().month()))")
                         .font(.body.weight(.semibold)).foregroundStyle(AppTheme.ink)
                     Text(item.map { DayRow.title(for: $0, meal: planned) } ?? L10n.string("Not planned"))

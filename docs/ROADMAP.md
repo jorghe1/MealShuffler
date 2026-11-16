@@ -59,6 +59,59 @@ backend required, recipe service and iCloud sharing off.
 Decisions, the import model choice, the launch checklist and what comes later are collected
 in [PRODUCT_DIRECTION.md](PRODUCT_DIRECTION.md).
 
+## Added in 0.8.0
+
+The follow-up to the November audit ([history/AUDIT_2026-11-14.md](history/AUDIT_2026-11-14.md)):
+its 85 review items, decided and done, plus the fixes the audit made itself.
+
+- **Nothing is lost by accident.** Deleting a recipe, a family member, a rule, a draft or a
+  collection asks first, and a deleted recipe no longer re-draws days already cooked. Opening
+  the editor no longer leaves an "unfinished recipe" behind. Undo no longer reverts a freezer
+  batch or history cleared after the shuffle. A full backup exports and restores even when one
+  recipe is odd. Hand-typed shopping items survive the week turning.
+- **Planning.** Required "at least N per week" rules steer the first pass, and the repair
+  search respects tastes. "Tåler ikke" and "spiser ikke" are bans, not preferences. "No pasta
+  and pizza on weekdays" bans both. "Bare en gang i uka", "gluten fri", "en gang i måneden",
+  "1,5 timer" and full dish names are read correctly. A swap never returns the dinner just
+  swapped away. Assigning a cook no longer freezes that day's diners.
+- **Import.** Norwegian ingredients land in the right aisle; imported recipes are tagged by
+  whole words; tracking parameters are stripped from links; photos are resized without loading
+  the full bitmap; service errors for links say what went wrong.
+- **Reminders and widget.** Prep reminders use the hands-on time and never fire at dawn; the
+  shopping reminder counts the shopping period; ticking groceries updates the widget's count;
+  the widget decodes the saved state once per timeline.
+- **Screens.** The Retter tab has one row of chips instead of a segmented control and a sort
+  row; a recipe from a link is four taps with a paste button; the rule builder has one "Target"
+  control; History shows ten dishes with "Show all" and plans through the same sheet as the
+  library; the kitchen board scrolls, wraps its days and notices midnight; the toast sits at
+  the bottom; swipe actions are readable in dark mode; cook mode cannot be finished by a
+  double-tap; the photo prompt is offered once per dish.
+- **Worker.** Falls back to Haiku if the model variable is missing, answers link failures with
+  codes of their own, redirects the bare address to `/support`, and no longer accepts the
+  retired single-image fields.
+- **Policy.** The children paragraph describes the kids view (effective 15 November 2026).
+
+### Check on a device
+
+Nothing on this list was seen on a screen before release; it was built and unit-tested on
+GitHub's Mac runner only.
+
+- [ ] Welcome screen: content centred with the button at the bottom, on a small phone too.
+- [ ] Retter: chips row (Favourites, Mine, categories), sort inside the layout menu.
+- [ ] Recipe from a link: field focused, paste button starts the fetch.
+- [ ] Delete a recipe from the library and from an open recipe: both ask first.
+- [ ] Edit a recipe and cancel: no draft card appears.
+- [ ] History: one row per dish, heart and dish are separate targets, long-press opens the sheet.
+- [ ] Rule builder: the "Target" row with its menu above the sentence token, at large text.
+- [ ] Week: toast above the shuffle button; swipe colours in dark mode; titles fade while the
+      pictures spin; day sheet's "More like…" menu.
+- [ ] Cook mode: last step needs a deliberate tap; closing with a timer running cancels it.
+- [ ] Kitchen board on iPad, landscape and portrait; tick and untick an item.
+- [ ] Widgets, medium and large: "Vi lagde denne" beside "Bytt".
+- [ ] Year poster on a narrow screen; member page "Remove from the household".
+- [ ] Shopping list: quick-add clears after Details → Save; Bring! button; hint under the
+      first aisle.
+
 ## Added in 0.7.1
 
 - **The recipe service is live** (Cloudflare Worker, workers.dev for now) and set in the build:

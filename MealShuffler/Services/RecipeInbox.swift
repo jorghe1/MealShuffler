@@ -76,10 +76,6 @@ enum RecipeInbox {
         } catch { /* Retain the source if removal could not finish. */ }
     }
 
-    static func removeAll() {
-        for item in all() { remove(item.id) }
-    }
-
     // MARK: - Images
 
     static func storeImage(_ data: Data) -> String? {

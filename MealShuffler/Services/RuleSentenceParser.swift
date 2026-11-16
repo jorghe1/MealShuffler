@@ -115,11 +115,21 @@ enum RuleSentenceParser {
         let member = sentence.takeMember(members)
         // "Bruk opp rømmen": something to finish this week, not a standing rule.
         let useUp = sentence.takeAny(RuleLexicon.useUp) != nil
+        // "Spiser ikke svinekjøtt", "tåler ikke gluten": what cannot be served at all, so a
+        // hard ban. Read apart from the dislikes, which stay soft.
+        let cannotEat = sentence.takeAny(RuleLexicon.cannotEat) != nil
         // Before the plain negations: "liker ikke" is a dislike, not a ban on the whole sentence.
         let dislike = sentence.takeAny(RuleLexicon.dislike) != nil
         let preferred = sentence.takeAny(RuleLexicon.preference) != nil || dislike
-        let only = sentence.takeAny(RuleLexicon.only) != nil
-        let interval = sentence.takeInterval()
+        // "Bare"/"only" with a count is a limit; "always" never is.
+        let limitingOnly = sentence.takeAny(RuleLexicon.only) != nil
+        let only = sentence.takeAny(RuleLexicon.always) != nil || limitingOnly
+        // "Every other day" has no rule to become, and its "every other" is not every other week.
+        var everyOtherDay: Range<Int>?
+        for phrase in RuleLexicon.everyOtherDay where everyOtherDay == nil {
+            everyOtherDay = sentence.find(phrase)
+        }
+        let interval = everyOtherDay == nil ? sentence.takeInterval() : nil
         let scope = sentence.takeScope()
 
         var food: Food?
@@ -151,6 +161,17 @@ enum RuleSentenceParser {
             return reading(.rule(rule))
         }
 
+        if let everyOtherDay {
+            // Not understood rather than read as a rule it is not; the day words are listed
+            // with what could not be used, though they are ordinary words elsewhere.
+            var result = reading(.notUnderstood)
+            for index in everyOtherDay {
+                let word = sentence.typedText(index..<(index + 1))
+                if !result.ignored.contains(word) { result.ignored.append(word) }
+            }
+            return result
+        }
+
         // Day plans first: "no dinner" and "nobody home" carry a negation that belongs to them.
         if let mode = sentence.takeDinnerMode() {
             if sentence.takeAny(RuleLexicon.negation) != nil {
@@ -164,7 +185,9 @@ enum RuleSentenceParser {
             // "Ikke samme rett to dager på rad" says the same thing twice; both halves are read.
             sentence.takeAny(RuleLexicon.consecutive)
             sentence.takeAny(RuleLexicon.negation)
-            let weeks = sentence.takeWeekSpan() ?? 1
+            // "Ikke samme rett oftere enn hver 3. uke": the window was read as an interval.
+            sentence.takeAny(RuleLexicon.above)
+            let weeks = sentence.takeWeekSpan() ?? interval ?? 1
             return make(.noRepeatWithin(weeks: min(max(weeks, 1), 8)))
         }
 
@@ -176,14 +199,23 @@ enum RuleSentenceParser {
 
         // Before the negations, because "meat-free" is not "no meat": it means vegetarian.
         let meatFree = sentence.takeAny(RuleLexicon.meatFree, role: .food)
+        // "Gluten fri", "fri for nøtter": the "-fri" written apart, which the day reading
+        // left alone.
+        let looseFree = sentence.takeLooseFree()
         let consecutive = sentence.takeAny(RuleLexicon.consecutive) != nil
         // Before the negations too: "no more than two" is a limit, not a ban, and so is
         // "ikke pasta mer enn to ganger".
         let bound = sentence.takeBound()
-        let negated = dislike || sentence.takeAny(RuleLexicon.negation) != nil
+        let negated = dislike || cannotEat || sentence.takeAny(RuleLexicon.negation) != nil || looseFree
         let allergy = sentence.takeAny(RuleLexicon.allergy) != nil
         let weekly = sentence.takeAny(RuleLexicon.weekly) != nil
-        let count = sentence.takeCount(after: bound?.range, contextual: weekly || bound != nil)
+        // "Once a month" is not once a week.
+        let month = sentence.takeAny(RuleLexicon.monthly)
+        let count = sentence.takeCount(
+            after: bound?.range,
+            contextual: weekly || month != nil || bound != nil || limitingOnly,
+            periodNamed: weekly || month != nil
+        )
 
         var foods = sentence.takeFoods(meals: meals, customTags: customTags)
         if let meatFree {
@@ -203,7 +235,7 @@ enum RuleSentenceParser {
 
         guard let matcher = food?.matcher else {
             let understood = scope != nil || consecutive || bound != nil || negated || allergy
-                || weekly || count != nil || only || interval != nil || member != nil
+                || weekly || month != nil || count != nil || only || interval != nil || member != nil
             return reading(understood ? .incomplete(hint: whatHint) : .notUnderstood)
         }
 
@@ -230,21 +262,48 @@ enum RuleSentenceParser {
             }
         }
 
+        if let month {
+            // At least once a month is a rule the model has: every four weeks. A monthly limit
+            // is not, and reading it per week would quietly make a different rule.
+            let onceAtLeast = (count ?? 1) == 1 && (bound == nil || bound?.kind == .atLeast) && !limitingOnly
+            if onceAtLeast, scope == nil {
+                return make(.requiredEvery(weeks: 4, matcher: matcher))
+            }
+            var result = reading(.incomplete(hint: L10n.string("A limit per month cannot be set yet. Say it per week, for example “max 1 a week”.")))
+            result.ignored.append(sentence.typedText(month))
+            return result
+        }
+
         if let interval, scope == nil {
             return make(.requiredEvery(weeks: min(max(interval, 1), 8), matcher: matcher))
         }
 
         if let count {
+            let constraint: RuleConstraint
             switch bound?.kind {
             case .atMost:
-                return make(.maximumPerWeek(matcher: matcher, count: min(count, 7)))
+                constraint = .maximumPerWeek(matcher: matcher, count: min(count, 7))
             case .below:
-                return make(.maximumPerWeek(matcher: matcher, count: max(min(count, 8) - 1, 0)))
+                constraint = .maximumPerWeek(matcher: matcher, count: max(min(count, 8) - 1, 0))
             case .above:
-                return make(.minimumPerWeek(matcher: matcher, count: min(max(count + 1, 1), 7)))
-            case .atLeast, nil:
-                return make(.minimumPerWeek(matcher: matcher, count: min(max(count, 1), 7)))
+                constraint = .minimumPerWeek(matcher: matcher, count: min(max(count + 1, 1), 7))
+            case .atLeast:
+                constraint = .minimumPerWeek(matcher: matcher, count: min(max(count, 1), 7))
+            case nil:
+                // "Pizza bare en gang i uka" is at most once.
+                constraint = limitingOnly
+                    ? .maximumPerWeek(matcher: matcher, count: min(count, 7))
+                    : .minimumPerWeek(matcher: matcher, count: min(max(count, 1), 7))
             }
+            var result = make(constraint)
+            // A weekly count has no days: "maks 1 pizza på hverdager" is one a week, and the
+            // composer has to show that the days were not used.
+            if scope != nil {
+                for token in sentence.tokens where token.role == .day && !result.ignored.contains(token.text) {
+                    result.ignored.append(token.text)
+                }
+            }
+            return result
         }
         if bound != nil { return reading(.incomplete(hint: L10n.string("Add a number, for example “max 2 a week”."))) }
 
@@ -400,13 +459,29 @@ enum RuleSentenceParser {
               let match = clause.range(of: conjunctionPattern, options: .regularExpression, range: searchStart..<clause.endIndex) {
             let left = clause[..<match.lowerBound].trimmingCharacters(in: .whitespaces)
             let right = String(clause[match.upperBound...]).trimmingCharacters(in: .whitespaces)
-            if !left.isEmpty, !right.isEmpty,
-               reading(left).rule != nil, reading(right).rule != nil {
+            if !left.isEmpty, !right.isEmpty, let leftRule = reading(left).rule,
+               let rightRule = reading(right).rule, !extendsBan(leftRule, with: rightRule) {
                 return [left] + conjunctionParts(of: right, reading: reading)
             }
             searchStart = match.upperBound
         }
         return [clause]
+    }
+
+    /// "No pasta and pizza on weekdays" is one ban on both, as it is with "or". Split, the
+    /// right side read as a requirement: pizza every weekday.
+    ///
+    /// True when the left side bans a food without naming a day of its own and the right side
+    /// is a bare food, with or without a day.
+    private static func extendsBan(_ left: PlanningRule, with right: PlanningRule) -> Bool {
+        let bansWithoutDay: Bool
+        switch left.constraint {
+        case .maximumPerWeek(_, 0), .excludedOn(.everyDay, _): bansWithoutDay = true
+        default: bansWithoutDay = false
+        }
+        // "Only healthy meals" on the right is a rule of its own, not a food.
+        guard bansWithoutDay, case .requiredOn(let scope, _) = right.constraint, scope != .everyDay else { return false }
+        return right.strength == .required && right.repeatEveryWeeks == nil
     }
 
     private static var daysHint: String {
@@ -433,8 +508,15 @@ enum RuleSentenceParser {
         var tokens: [String] = []
         var current = ""
         var currentIsDigit = false
-        for character in text.lowercased() {
+        let characters = Array(text.lowercased())
+        for (index, character) in characters.enumerated() {
             if character == "'" || character == "’" { continue }
+            // "1,5 timer", "1.5 hours": a decimal stays one number.
+            if character == "," || character == ".", currentIsDigit, !current.isEmpty,
+               index + 1 < characters.count, characters[index + 1].isNumber {
+                current.append(character)
+                continue
+            }
             if character.isLetter || character.isNumber {
                 let isDigit = character.isNumber
                 if !current.isEmpty && isDigit != currentIsDigit {
@@ -494,6 +576,17 @@ enum RuleSentenceParser {
             cut -= 1
         }
         return nil
+    }
+
+    /// A text's words as a rule sentence reads them: folded, compounds split, endings and
+    /// typos taken off. A dish name read the same way meets the sentence in the same
+    /// spelling, so "Spagetti bolognese" is still that dish after "spagetti" became spaghetti.
+    fileprivate static func sentenceWords(_ text: String) -> [String] {
+        tokenize(text).flatMap { piece -> [String] in
+            let folded = fold(piece)
+            if let parts = splitCompound(folded) { return parts.map { RuleLexicon.lemma($0) } }
+            return [RuleLexicon.lemma(folded)]
+        }
     }
 }
 
@@ -637,8 +730,13 @@ private struct RuleSentence {
             }
         }
         for position in words.indices where !used.contains(position) {
-            // A typo in a day name is still that day: "torsdg", "fredga".
-            if let day = RuleLexicon.weekday(words[position]) ?? RuleLexicon.nearWeekday(words[position]) {
+            // "Gluten fri" is gluten-free, not gluten on Friday.
+            if isLooseFree(at: position) { continue }
+            // A typo in a day name is still that day: "torsdg", "fredga". But not a name in
+            // front of "liker ikke": "Frida liker ikke fisk" is about Frida, not Friday.
+            let day = RuleLexicon.weekday(words[position])
+                ?? (isFollowedByAVerbOfTaste(position) ? nil : RuleLexicon.nearWeekday(words[position]))
+            if let day {
                 days.insert(day)
                 claim(position, as: .day)
             }
@@ -651,6 +749,35 @@ private struct RuleSentence {
         if days == DayScope.weekendDays { return .weekend }
         if days.count == 1, let day = days.first { return .day(day) }
         return .selected(days)
+    }
+
+    /// "Fri" written apart from the food it frees a dinner of: "gluten fri", "kjøtt fri",
+    /// "fri for nøtter". After a dish ("taco fri") it stays a day.
+    private func isLooseFree(at index: Int) -> Bool {
+        guard RuleLexicon.looseFree.contains(words[index]) else { return false }
+        if index + 1 < words.count, words[index + 1] == "for" { return true }
+        guard index > 0 else { return false }
+        let previous = words[index - 1]
+        return RuleLexicon.isFoodWord(previous) && !RuleLexicon.isDishFormWord(previous)
+    }
+
+    /// Claims a loose "fri" as the negation it is.
+    mutating func takeLooseFree() -> Bool {
+        for index in words.indices where !used.contains(index) && isLooseFree(at: index) {
+            claim(index, as: .modifier)
+            if index + 1 < words.count, words[index + 1] == "for", !used.contains(index + 1) {
+                claim(index + 1, as: .modifier)
+            }
+            return true
+        }
+        return false
+    }
+
+    private func isFollowedByAVerbOfTaste(_ index: Int) -> Bool {
+        let start = index + 1
+        return RuleLexicon.tasteVerbPhrases.contains { parts in
+            !parts.isEmpty && start + parts.count <= words.count && Array(words[start..<(start + parts.count)]) == parts
+        }
     }
 
     /// "Every other week", "every 3 weeks", "annenhver uke", "hver 3. uke", "hver 2. fredag".
@@ -704,16 +831,34 @@ private struct RuleSentence {
         if takeAny(RuleLexicon.halfHour, role: .number) != nil { return 30 }
         if takeAny(RuleLexicon.oneHour, role: .number) != nil { return 60 }
         for index in words.indices where isFree(index...(index + 1)) {
-            guard let value = RuleLexicon.number(words[index], allowAmbiguous: true) else { continue }
+            let word = words[index]
+            let value: Double
+            if let whole = RuleLexicon.number(word, allowAmbiguous: true) {
+                value = Double(whole)
+            } else if word.contains(where: { $0 == "," || $0 == "." }),
+                      let decimal = Double(word.replacingOccurrences(of: ",", with: ".")),
+                      decimal.isFinite, decimal > 0, decimal <= 24 {
+                // "1,5 timer": the tokenizer keeps a decimal as one word.
+                value = decimal
+            } else {
+                continue
+            }
             let unit = words[index + 1]
             let minutes: Int
-            if RuleLexicon.minuteUnits.contains(unit) { minutes = value }
-            else if RuleLexicon.hourUnits.contains(unit) { minutes = value * 60 }
+            if RuleLexicon.minuteUnits.contains(unit) { minutes = Int(value.rounded()) }
+            else if RuleLexicon.hourUnits.contains(unit) || isSingularHour(unit) { minutes = Int((value * 60).rounded()) }
             else { continue }
             claim(index..<(index + 2), as: .number)
             return minutes
         }
         return nil
+    }
+
+    /// "Under 1 time": Norwegian for one hour, next to a number. Not when the sentence names
+    /// a week, where "1 time a week" is English for once.
+    private func isSingularHour(_ unit: String) -> Bool {
+        guard unit == "time" else { return false }
+        return !RuleLexicon.weekly.contains { find($0) != nil }
     }
 
     mutating func takeBound() -> (kind: BoundKind, range: Range<Int>)? {
@@ -734,18 +879,24 @@ private struct RuleSentence {
 
     /// A number of dinners. "En" and "to" are also an article and a preposition, so they only
     /// count straight after a limit or in front of "ganger"/"times".
-    mutating func takeCount(after bound: Range<Int>?, contextual: Bool) -> Int? {
+    ///
+    /// With a week or month named, a number in front of days or of a food counts dinners too:
+    /// "fisk to dager i uka", "to fiskemiddager i uka".
+    mutating func takeCount(after bound: Range<Int>?, contextual: Bool, periodNamed: Bool = false) -> Int? {
         if takeAny(["once", "one time", "en gang", "ei gang", "ein gong"], role: .number) != nil { return 1 }
         if takeAny(["twice", "two times", "to ganger", "to gonger"], role: .number) != nil { return 2 }
         if takeAny(["thrice", "three times", "tre ganger"], role: .number) != nil { return 3 }
         for index in words.indices where !used.contains(index) {
             let next: String? = index + 1 < words.count && !used.contains(index + 1) ? words[index + 1] : nil
             let followedByTimes = next.map { RuleLexicon.times.contains($0) } ?? false
+            let followedByDays = periodNamed && (next.map { RuleLexicon.dinnerUnits.contains($0) } ?? false)
+            let beforeAFood = periodNamed && (next.map { RuleLexicon.isFoodWord($0) } ?? false)
             guard contextual || followedByTimes else { continue }
             let rightAfterBound = bound?.upperBound == index
-            guard let value = RuleLexicon.number(words[index], allowAmbiguous: followedByTimes || rightAfterBound) else { continue }
+            let allowAmbiguous = followedByTimes || rightAfterBound || followedByDays || beforeAFood
+            guard let value = RuleLexicon.number(words[index], allowAmbiguous: allowAmbiguous) else { continue }
             claim(index, as: .number)
-            if followedByTimes { claim(index + 1, as: .number) }
+            if followedByTimes || followedByDays { claim(index + 1, as: .number) }
             return value
         }
         return nil
@@ -766,14 +917,29 @@ private struct RuleSentence {
             return hits.count == 1 ? hits[0] : nil
         }
 
-        // 1. A dish named in full wins over the categories inside its name: "fish tacos".
-        let named = mealNames
+        // 1. A dish named in full wins over the categories inside its name: "fish tacos",
+        //    "Linsecurry", "Kjøttdeigform med potetmos". The name is read the way the sentence
+        //    was, so a typo corrected or a compound split meets the same spelling on both sides.
+        let named = meals
+            .map { meal in (meal: meal, words: RuleSentenceParser.sentenceWords(meal.name)) }
             .filter { $0.words.count >= 2 }
             .sorted { $0.words.count > $1.words.count }
         for candidate in named {
             guard let range = find(candidate.words.joined(separator: " ")) else { continue }
             claim(range, as: .food)
-            found.append((position: range.lowerBound, food: Food(word: typedText(range), matcher: .exactMeal(candidate.meal.id))))
+            // One typed word read as a dish ("linsecurry"): what it is made of is the other
+            // reading, as for a compound below.
+            var alternatives: [MealMatcher] = []
+            if Set(range.map { source[$0] }).count == 1 {
+                for index in range {
+                    if let tag = RuleLexicon.tag(forWord: words[index]) {
+                        if !alternatives.contains(.tag(tag)) { alternatives.append(.tag(tag)) }
+                    } else if let entry = IngredientVocabulary.entry(forFolded: words[index]) {
+                        alternatives.append(.ingredient(IngredientVocabulary.displayWord(for: entry, typedFolded: words[index])))
+                    }
+                }
+            }
+            found.append((position: range.lowerBound, food: Food(word: typedText(range), matcher: .exactMeal(candidate.meal.id), alternatives: alternatives)))
         }
 
         // 2. Categories. Parts of one compound read as one food, named by its last part the way
@@ -809,13 +975,6 @@ private struct RuleSentence {
                 }
             }
         }
-        // The dish word in "kyllinggryte" belongs to the chicken it was glued to.
-        for index in words.indices where !used.contains(index) && RuleLexicon.dishNouns.contains(words[index]) {
-            if source.indices.contains(where: { $0 != index && source[$0] == source[index] && used.contains($0) }) {
-                claim(index, as: .food)
-            }
-        }
-
         // 3. Foods the vocabulary knows: "laks", "svinekjøtt", "nøtter".
         for index in words.indices where !used.contains(index) {
             guard let entry = IngredientVocabulary.entry(forFolded: words[index]) else { continue }
@@ -830,6 +989,14 @@ private struct RuleSentence {
             if let category = entry.category { alternatives.append(.tag(category)) }
             if let dish = uniqueMeal(named: entry.needles) { alternatives.append(.exactMeal(dish.id)) }
             found.append((position: index, food: Food(word: word, matcher: .ingredient(word), alternatives: alternatives)))
+        }
+
+        // The dish word in "kyllinggryte" belongs to the chicken it was glued to, and the one
+        // in "pølsegryte" to the sausage: after the vocabulary foods, or that one is left over.
+        for index in words.indices where !used.contains(index) && RuleLexicon.dishNouns.contains(words[index]) {
+            if source.indices.contains(where: { $0 != index && source[$0] == source[index] && used.contains($0) }) {
+                claim(index, as: .food)
+            }
         }
 
         // 4. Labels the household invented.
@@ -930,7 +1097,8 @@ private enum RuleLexicon {
                                          "boller", "kaker", "kake", "wrap", "wraps", "bowl", "curry", "middag",
                                          "rett", "retter", "burger", "burgere", "filet", "fileter"]
 
-    static let meatFree = ["meat free", "meat - free", "meatfree", "kjottfri", "kjottfritt", "kjottfrie"]
+    static let meatFree = ["meat free", "meat - free", "meatfree", "kjottfri", "kjottfritt", "kjottfrie",
+                           "kjott fri", "kjott fritt", "kjott frie"]
     static let useUp = ["bruk opp", "bruke opp", "brukes opp", "bruk resten av", "use up", "using up", "finish up",
                         "ma brukes", "must be used"]
     /// "-fri" glued onto a food: "glutenfri", "nøttefritt", "laktosefrie".
@@ -982,8 +1150,16 @@ private enum RuleLexicon {
     /// Single negating words, for a negation that sits apart from the limit it turns around.
     static let negationWords: Set<String> = ["never", "no", "not", "dont", "aldri", "ingen", "ikke"]
     static let dislike = ["liker ikke", "like ikke", "doesnt like", "does not like", "dont like", "do not like",
-                          "hater", "hates", "dislikes", "dislike", "spiser ikke", "wont eat", "will not eat",
-                          "vil ikke ha", "vil ikke spise", "orker ikke", "takler ikke", "taler ikke"]
+                          "hater", "hates", "dislikes", "dislike",
+                          "vil ikke ha", "vil ikke spise", "orker ikke", "takler ikke"]
+    /// What cannot be served at all, as opposed to what is not liked. "Taler" is "tåler" folded.
+    static let cannotEat = ["spiser ikke", "taler ikke", "kan ikke spise", "wont eat", "will not eat", "cant eat",
+                            "cannot eat", "can not eat"]
+    /// What follows a name in "Frida liker ikke fisk", word by word: the word before it is a
+    /// person, not a misspelt day. Whole phrases, so "Fredga spiser vi fisk" is still Friday.
+    static let tasteVerbPhrases: [[String]] = (dislike + cannotEat + ["er allergisk", "is allergic", "er intolerant",
+                                                                     "is intolerant", "har allergi"])
+        .map { $0.split(separator: " ").map(String.init) }
     static let allergy = ["allergic to", "allergic", "allergy", "allergies", "intolerant to", "intolerant",
                           "allergi", "allergisk mot", "allergisk", "intoleranse"]
     static let consecutive = ["two days in a row", "2 days in a row", "days in a row", "nights in a row",
@@ -1002,7 +1178,22 @@ private enum RuleLexicon {
     static let preference = ["preferably", "ideally", "if possible", "when possible", "try to", "prefer",
                              "would like", "gjerne", "helst", "om mulig", "hvis mulig", "forsok a",
                              "prov a", "foretrekker"]
-    static let only = ["only", "always", "exclusively", "nothing but", "kun", "bare", "alltid", "utelukkende"]
+    /// "Only" limits a count: "pizza bare en gang i uka" is at most once.
+    static let only = ["only", "exclusively", "nothing but", "kun", "bare", "utelukkende"]
+    static let always = ["always", "alltid"]
+
+    static let monthly = ["a month", "per month", "each month", "every month", "monthly", "in a month",
+                          "i maneden", "i maned", "per maned", "pr maned", "hver maned", "om maneden",
+                          "i mnd", "per mnd", "manedlig"]
+    static let everyOtherDay = ["every other day", "every second day", "every 2 nd day", "every other night",
+                                "annenhver dag", "annen hver dag", "hver annen dag", "hver andre dag",
+                                "annakvar dag", "annenhver kveld"]
+    /// "-fri" written as a word of its own. Only "fri" could be read as a day, but all three
+    /// are a negation after a food.
+    static let looseFree: Set<String> = ["fri", "fritt", "frie"]
+    /// What a weekly count can count besides "times": "to dager i uka", "to middager i uka".
+    static let dinnerUnits: Set<String> = ["dag", "dager", "day", "days", "kveld", "kvelder", "night", "nights",
+                                           "middag", "middager", "dinner", "dinners"]
 
     private static let stopwords: Set<String> = [
         "-", "a", "an", "the", "on", "in", "at", "of", "for", "with", "and", "or", "we", "i", "us", "our",
@@ -1097,7 +1288,8 @@ private enum RuleLexicon {
         // One flatMap over a typed array: a 24-term chain of + can exceed the type checker's budget.
         let lists: [[String]] = [everyDay, weekdays, weekend, everyOtherWeek, everyThirdWeek, everyFourthWeek,
                                  takeaway, leftovers, away, halfHour, oneHour, atMost, atLeast, below, above,
-                                 negation, dislike, allergy, consecutive, repeats, weekly, preference, only, meatFree, useUp]
+                                 negation, dislike, cannotEat, allergy, consecutive, repeats, weekly, preference, only,
+                                 always, monthly, everyOtherDay, meatFree, useUp]
         let phrases = lists.flatMap { $0 }
         var words = knownWords.union(rangeConnectors).union(every).union(weekUnits).union(monthUnits)
             .union(minuteUnits).union(hourUnits).union(times).union(negationWords).union(dishNouns)
@@ -1110,6 +1302,22 @@ private enum RuleLexicon {
     /// A category word or a food the vocabulary knows.
     static func isFoodWord(_ word: String) -> Bool {
         tagWords.contains(word) || IngredientVocabulary.entry(forFolded: word) != nil
+    }
+
+    /// The category a single word names, if any: "fisk" → fish, "suppe" → soup.
+    static func tag(forWord word: String) -> MealTag? { tagByWord[word] }
+
+    private static let tagByWord: [String: MealTag] = {
+        var index: [String: MealTag] = [:]
+        for entry in tags {
+            for phrase in entry.phrases where !phrase.contains(" ") && index[phrase] == nil { index[phrase] = entry.tag }
+        }
+        return index
+    }()
+
+    /// A word that names a kind of dish rather than what is in it: "taco", "pizza", "suppe".
+    static func isDishFormWord(_ word: String) -> Bool {
+        tag(forWord: word).map { dishForms.contains($0) } ?? false
     }
 
     /// The word a household meant, when it typed an inflected or slightly misspelt food:

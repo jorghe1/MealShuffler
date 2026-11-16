@@ -12,6 +12,7 @@ struct RulesView: View {
     @Environment(AppStore.self) private var store
     @State private var showingBuilder = false
     @State private var editingRule: PlanningRule?
+    @State private var ruleToDelete: PlanningRule?
 
     /// Days the required rules leave almost no dinners for. Without this, every shuffle
     /// landing on the same dish looks like the app is broken when it is the rules.
@@ -59,8 +60,15 @@ struct RulesView: View {
                             RuleRow(rule: rule) { editingRule = rule }
                         }
                         .onDelete { offsets in
-                            let ids = Set(offsets.map { rules[$0].id })
-                            store.deleteRules(at: IndexSet(store.rules.indices.filter { ids.contains(store.rules[$0].id) }))
+                            // Deleting a rule that is on re-plans the days it decided, with
+                            // no undo, so it asks first. One that is off changes nothing.
+                            guard let index = offsets.first, rules.indices.contains(index) else { return }
+                            let rule = rules[index]
+                            if rule.isEnabled {
+                                ruleToDelete = rule
+                            } else {
+                                store.deleteRule(rule)
+                            }
                         }
                     }
                 }
@@ -93,6 +101,17 @@ struct RulesView: View {
         }
         .sheet(isPresented: $showingBuilder) { AddRuleView().environment(store) }
         .sheet(item: $editingRule) { AddRuleView(editing: $0).environment(store) }
+        .confirmationDialog(
+            "Delete this rule?",
+            isPresented: Binding(get: { ruleToDelete != nil }, set: { if !$0 { ruleToDelete = nil } }),
+            titleVisibility: .visible,
+            presenting: ruleToDelete
+        ) { rule in
+            Button("Delete", role: .destructive) { store.deleteRule(rule) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Days it decided are planned again.")
+        }
     }
 }
 
@@ -169,8 +188,11 @@ private struct RuleWeekStrip: View {
             ForEach(Weekday.ordered()) { day in
                 let marks = self.marks(for: day)
                 VStack(spacing: AppTheme.Space.xs) {
-                    Text(Weekday.shortSymbol(for: day).uppercased())
+                    // "MAN", not "MAN.": seven columns have no room for the locale's full stop.
+                    Text(DayLabel.short(day).uppercased())
                         .font(.caption2.weight(.bold)).foregroundStyle(AppTheme.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                     Text(marks.isEmpty ? "·" : marks.joined())
                         .font(.body)
                         .lineLimit(1)
@@ -248,6 +270,7 @@ struct AddRuleView: View {
     let editing: PlanningRule?
     @State private var showingAdvanced = false
     @State private var showingMoreTemplates = false
+    @State private var showingMealSearch = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(editing: PlanningRule? = nil) {
@@ -284,14 +307,15 @@ struct AddRuleView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("What should the rule do?")
-                            .font(.system(.title, design: .rounded, weight: .bold))
+                            .font(AppTheme.Typography.title)
                     Text("Choose a template, then adjust its details. The sentence previews your rule.")
                             .foregroundStyle(AppTheme.muted)
                     }
 
                     modeChips
                     sentenceCard
-                    if mode.usesMatcher { targetPicker }
+                    // Only what the sentence card cannot hold: a word to type or a person.
+                    if mode.usesMatcher && targetKind.needsDetailCard { targetPicker }
                     if mode != .dinnerPlan { strengthCard }
                     else { Text("Day plans are fixed commitments. Make an exception in the week when plans change.").font(.caption) }
                     DisclosureGroup("Schedule", isExpanded: $showingAdvanced) {
@@ -339,17 +363,28 @@ struct AddRuleView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onChange(of: mode) { _, _ in rejection = nil }
+            .sheet(isPresented: $showingMealSearch) {
+                MealChoiceSheet(meals: sortedMeals, selection: $mealID)
+            }
         }
+    }
+
+    /// Up to this many dishes, the dish is chosen from a menu; past it, from a searchable list.
+    private static let mealMenuLimit = 15
+
+    /// The library by name. It was listed in storage order, so a dish was hard to find.
+    private var sortedMeals: [Meal] {
+        store.meals.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     private let commonModes: [RuleMode] = [.requiredDay, .excludedDay, .maximumPrepTime, .dinnerPlan]
     private func templateButtons(_ options: [RuleMode]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), alignment: .leading)], alignment: .leading, spacing: 8) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), alignment: .leading)], alignment: .leading, spacing: AppTheme.Space.s) {
             ForEach(options) { option in
                 Button { withAnimation(reduceMotion ? nil : .snappy) { mode = option } } label: {
                     Label(option.shortName, systemImage: option.symbol)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: AppTheme.tapTarget, alignment: .leading)
                         .chipStyle(selected: mode == option)
                 }.buttonStyle(.plain)
                 .accessibilityAddTraits(mode == option ? [.isButton, .isSelected] : [.isButton])
@@ -357,7 +392,7 @@ struct AddRuleView: View {
         }
     }
     private var modeChips: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: AppTheme.Space.m) {
             templateButtons(commonModes)
             DisclosureGroup("More rule templates", isExpanded: $showingMoreTemplates) {
                 templateButtons(RuleMode.allCases.filter { !commonModes.contains($0) })
@@ -366,46 +401,80 @@ struct AddRuleView: View {
     }
 
     private var sentenceCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: AppTheme.Space.l) {
             Text(previewRule.summary(meals: store.meals, context: store.matchContext))
                 .font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             if [.requiredDay, .excludedDay, .maximumPrepTime, .dinnerPlan].contains(mode) {
                 LabeledContent("Choose days") { scopeMenu }
             }
-            if mode.usesMatcher { LabeledContent("Target") { targetMenu } }
+            // The kind of target and the target itself are one control: "Mål" used to name
+            // both this token and a picker in the card below it.
+            if mode.usesMatcher {
+                LabeledContent("Target") {
+                    VStack(alignment: .trailing, spacing: AppTheme.Space.xs) {
+                        targetKindPicker
+                        if !targetKind.needsDetailCard { targetToken }
+                    }
+                }
+            }
             if mode == .dinnerPlan { LabeledContent("Plan") { dinnerModeMenu } }
             if mode == .maximumPerWeek || mode == .minimumPerWeek { LabeledContent("per week") { countMenu } }
             if mode == .maximumPrepTime { minuteMenu }
             if mode == .noRepeat || mode == .bringBack { weekMenu }
-            Text("Weekly counts measure dinners cooked. Leftovers are counted only by ingredient exclusions.")
-                .font(.caption).foregroundStyle(AppTheme.muted)
+            // Only the weekly counts count anything; under "Time" or "Day plan" it was noise.
+            if mode == .maximumPerWeek || mode == .minimumPerWeek {
+                Text("Weekly counts measure dinners cooked. Leftovers are counted only by ingredient exclusions.")
+                    .font(.caption).foregroundStyle(AppTheme.muted)
+            }
         }.padding(20).mealCard()
+    }
+
+    private var targetKindPicker: some View {
+        Picker("Target", selection: $targetKind) {
+            ForEach(TargetKind.available(hasMembers: !selectableMembers.isEmpty)) {
+                Text($0.name).tag($0)
+            }
+        }
+        .pickerStyle(.menu)
+        .tint(AppTheme.accent)
+    }
+
+    /// The dish or category. A long library opens a searchable list instead of a menu.
+    @ViewBuilder private var targetToken: some View {
+        if targetKind == .exactMeal && store.meals.count > Self.mealMenuLimit {
+            Button { showingMealSearch = true } label: {
+                SentenceToken(text: matcher.label(meals: store.meals, context: store.matchContext))
+            }
+            .buttonStyle(.plain)
+        } else {
+            targetMenu
+        }
+    }
+
+    /// A text field on a card, drawn like the panels on the rule cards rather than with the
+    /// system's border.
+    private func cardField(_ title: LocalizedStringKey, text: Binding<String>) -> some View {
+        TextField(title, text: text)
+            .textInputAutocapitalization(.never)
+            .padding(AppTheme.Space.m)
+            .background(AppTheme.background)
+            .clipShape(RoundedRectangle(cornerRadius: AppTheme.controlRadius, style: .continuous))
     }
 
     private var targetPicker: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("What is the rule about?").font(.headline)
-            Picker("Target", selection: $targetKind) {
-                ForEach(TargetKind.available(hasMembers: !selectableMembers.isEmpty)) {
-                    Text($0.name).tag($0)
-                }
-            }
-            .pickerStyle(.menu)
 
             switch targetKind {
             case .ingredient:
-                TextField("Ingredient, for example almonds", text: $ingredientText)
-                    .textInputAutocapitalization(.never)
-                    .textFieldStyle(.roundedBorder)
+                cardField("Ingredient, for example almonds", text: $ingredientText)
                 Text("Matches ingredient names. This does not verify allergens or hidden ingredients.")
                     .font(.caption).foregroundStyle(AppTheme.muted)
             case .customTag:
-                TextField("Label, for example kid-friendly", text: $customTagText)
-                    .textInputAutocapitalization(.never)
-                    .textFieldStyle(.roundedBorder)
+                cardField("Label, for example kid-friendly", text: $customTagText)
                 if !store.customTagsInUse.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: AppTheme.Space.s) {
                             ForEach(store.customTagsInUse, id: \.self) { label in
                                 Button { customTagText = label } label: {
                                     Text(label).chipStyle(selected: customTagText == label)
@@ -471,11 +540,10 @@ struct AddRuleView: View {
             case .category:
                 ForEach(MealTag.allCases) { item in Button(item.name) { tag = item } }
             case .exactMeal:
-                ForEach(store.meals) { meal in Button("\(meal.emoji) \(meal.name)") { mealID = meal.id } }
+                ForEach(sortedMeals) { meal in Button("\(meal.emoji) \(meal.name)") { mealID = meal.id } }
             case .ingredient, .customTag, .person:
-                // The card that sets it is drawn under this one.
-                Button("Set it below") {}
-                    .disabled(true)
+                // Set in the card under this one; the token is not shown for these.
+                EmptyView()
             }
         } label: {
             SentenceToken(text: matcher.label(meals: store.meals, context: store.matchContext))
@@ -544,9 +612,18 @@ struct AddRuleView: View {
         case .bringBack: constraint = .requiredEvery(weeks: weeks, matcher: matcher)
         case .notConsecutive: constraint = .notOnConsecutiveDays(matcher: matcher)
         }
+        // A rule the household named ("Fredagstaco") keeps its name when only its strength or
+        // schedule changes. A new rule, or one that now says something else, gets a title
+        // that describes it.
+        let title: String
+        if let editing, editing.constraint == constraint {
+            title = editing.title
+        } else {
+            title = mode.generatedTitle(matcher: matcher, meals: store.meals, context: store.matchContext)
+        }
         var rule = PlanningRule(
             id: editing?.id ?? UUID(),
-            title: mode.generatedTitle(matcher: matcher, meals: store.meals, context: store.matchContext),
+            title: title,
             strength: strength,
             constraint: constraint
         )
@@ -587,7 +664,7 @@ struct AddRuleView: View {
 private struct SentenceToken: View {
     let text: String
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: AppTheme.Space.xs) {
             Text(text)
             Image(systemName: "chevron.down").font(.caption2)
         }
@@ -595,6 +672,54 @@ private struct SentenceToken: View {
         .background(AppTheme.accentSoft)
         .foregroundStyle(AppTheme.accent)
         .clipShape(RoundedRectangle(cornerRadius: AppTheme.chipRadius, style: .continuous))
+        // The token draws at about 36 points; the hit area is the full 44.
+        .frame(minHeight: AppTheme.tapTarget)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Picks one dish from a long library: searchable, sorted by name.
+private struct MealChoiceSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let meals: [Meal]
+    @Binding var selection: UUID
+    @State private var search = ""
+
+    private var shown: [Meal] {
+        meals.filter { $0.matches(searchText: search) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(shown) { meal in
+                    Button {
+                        selection = meal.id
+                        dismiss()
+                    } label: {
+                        HStack(spacing: AppTheme.Space.m) {
+                            Text(meal.emoji)
+                            Text(meal.name).foregroundStyle(AppTheme.ink)
+                            Spacer(minLength: AppTheme.Space.s)
+                            if meal.id == selection {
+                                Image(systemName: "checkmark").foregroundStyle(AppTheme.accent)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(meal.id == selection ? [.isButton, .isSelected] : [.isButton])
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .appBackground()
+            .searchable(text: $search, prompt: "Search meals")
+            .navigationTitle("Meal")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+        }
     }
 }
 
@@ -667,6 +792,14 @@ private enum TargetKind: String, CaseIterable, Identifiable {
         case .ingredient: L10n.string("Ingredient")
         case .customTag: L10n.string("Label")
         case .person: L10n.string("Person")
+        }
+    }
+
+    /// Kinds whose target is typed or chosen in a card of its own, under the sentence.
+    var needsDetailCard: Bool {
+        switch self {
+        case .ingredient, .customTag, .person: true
+        case .category, .exactMeal: false
         }
     }
 

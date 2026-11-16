@@ -31,7 +31,8 @@ enum BringExport {
 
         let base = max(meal.defaultServings, 1)
         components.queryItems = [
-            URLQueryItem(name: "url", value: source.absoluteString),
+            // Recipes saved before links were cleaned on the way in still carry click tracking.
+            URLQueryItem(name: "url", value: RecipeURLIdentity.cleaned(source).absoluteString),
             URLQueryItem(name: "source", value: "web"),
             URLQueryItem(name: "baseQuantity", value: String(base)),
             URLQueryItem(name: "requestedQuantity", value: String(max(servings ?? base, 1)))

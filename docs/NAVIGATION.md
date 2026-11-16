@@ -84,4 +84,4 @@ contextual shortcut.
 - Planning: busy evenings from the calendar, fewer things to buy, shake to shuffle, sound.
 - Recipe imports (online reading).
 - Your data: Full backup (recipe files are in Retter).
-- About: privacy, introduction again, version.
+- About: privacy, start over with the introduction, version.

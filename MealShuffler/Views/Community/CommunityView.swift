@@ -26,7 +26,7 @@ struct CommunityView: View {
                             .font(.subheadline).foregroundStyle(AppTheme.muted)
                     }
                     Spacer()
-                }.padding(.top, 12)
+                }.padding(.top, AppTheme.Space.m)
 
                 ForEach(community.recipes) { recipe in
                     NavigationLink { CommunityRecipeDetail(recipeID: recipe.id) } label: {
@@ -35,7 +35,7 @@ struct CommunityView: View {
                 }
                 if community.isLoading { ProgressView().padding(30) }
                 Color.clear.frame(height: 20)
-            }.padding(.horizontal, 16)
+            }.padding(.horizontal, AppTheme.Space.screen)
         }
         .appBackground()
         .navigationTitle("Community")
@@ -81,7 +81,6 @@ private struct CommunityRecipeDetail: View {
     @State private var wouldCookAgain = true
     @State private var added = false
     @State private var showingReport = false
-    @State private var reportReason: CommunityReportReason = .inaccurate
     @State private var reportSent = false
 
     private var recipe: CommunityRecipe? { community.recipes.first(where: { $0.id == recipeID }) }
@@ -143,7 +142,6 @@ private struct CommunityRecipeDetail: View {
         .confirmationDialog("Why are you reporting this?", isPresented: $showingReport) {
             ForEach(CommunityReportReason.allCases) { reason in
                 Button(reason.name) {
-                    reportReason = reason
                     Task { reportSent = await community.report(recipeID: recipeID, householdID: store.household.id, reason: reason) }
                 }
             }
@@ -179,7 +177,7 @@ private struct PublishRecipeView: View {
             Form {
                 Section("Choose one of your meals") {
                     if store.activeCustomMeals.isEmpty {
-                        Text("Create or import your own meal first.").foregroundStyle(.secondary)
+                        Text("Create or import your own meal first.").foregroundStyle(AppTheme.muted)
                     } else {
                         Picker("Meal", selection: $selectedMealID) {
                             Text("Choose…").tag(nil as UUID?)
@@ -190,7 +188,7 @@ private struct PublishRecipeView: View {
                 Section("Before publishing") {
                     Toggle("I have the right to share the text and any images", isOn: $confirmsRights)
                     Text("Sources and attribution must be preserved. Moderation and reporting will be enabled before the community opens publicly.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(AppTheme.muted)
                 }
                 Section {
                     Button {
@@ -200,6 +198,8 @@ private struct PublishRecipeView: View {
                     }.disabled(selectedMealID == nil || !confirmsRights || isPublishing)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .appBackground()
             .navigationTitle("Share recipe")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }

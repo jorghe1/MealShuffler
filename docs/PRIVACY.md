@@ -27,7 +27,7 @@ OPERATOR REQUIREMENTS. This policy is only true while the Worker is run this way
    this file.
 -->
 
-Effective date: 12 October 2026
+Effective date: 15 November 2026
 
 Meal Shuffler is a dinner planner for families. It keeps your meal planning on your phone:
 there is no account, no advertising, no analytics and no tracking. A few optional features send
@@ -128,8 +128,10 @@ keeps nothing, so there is nothing to delete there.
 
 ## Children
 
-Meal Shuffler is a family tool used by parents. It has no accounts and does not knowingly
-collect personal information from children.
+Meal Shuffler is a family tool that parents set up and manage. It has a kids view where a
+child can see the week's dinners, vote on dishes and wish for one, on a parent's phone or
+tablet. What is chosen there is stored on the device like everything else. The app has no
+accounts and does not knowingly collect personal information from children.
 
 ## Changes to this policy
 
@@ -143,7 +145,7 @@ Contact us through the App Store page for Meal Shuffler.
 
 # Personvernerklæring for Meal Shuffler
 
-Gjelder fra: 12. oktober 2026
+Gjelder fra: 15. november 2026
 
 Meal Shuffler er en middagsplanlegger for familier. Planleggingen holdes på telefonen din: Det
 finnes ingen konto, ingen reklame, ingen analyse og ingen sporing. Noen valgfrie funksjoner
@@ -246,8 +248,10 @@ Oppskriftstjenesten lagrer ingenting, så der er det ingenting å slette.
 
 ## Barn
 
-Meal Shuffler er et familieverktøy som brukes av foreldre. Appen har ingen kontoer og samler
-ikke bevisst inn personopplysninger fra barn.
+Meal Shuffler er et familieverktøy som foreldre setter opp og styrer. Appen har en
+barnevisning der et barn kan se ukas middager, stemme på retter og ønske seg en rett, på en
+forelders telefon eller nettbrett. Det som velges der, lagres på enheten som alt annet. Appen
+har ingen kontoer og samler ikke bevisst inn personopplysninger fra barn.
 
 ## Endringer i erklæringen
 

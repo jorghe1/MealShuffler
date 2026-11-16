@@ -33,6 +33,13 @@ final class BringExportTests: XCTestCase {
         XCTAssertEqual(values["requestedQuantity"], "6", "What this household is cooking for")
     }
 
+    /// A recipe saved before links were cleaned still goes to Bring without its click id.
+    func testTheLinkBringReceivesHasNoClickTracking() throws {
+        let source = try XCTUnwrap(URL(string: "https://example.com/oppskrift?id=7&mc_eid=123&utm_medium=email"))
+        let link = try XCTUnwrap(BringExport.deeplink(for: meal(source: .web(source))))
+        XCTAssertEqual(try query(link)["url"], "https://example.com/oppskrift?id=7")
+    }
+
     /// The advertising identifier the app-to-app variant asks for is deliberately not sent.
     func testNoAdvertisingIdentifierIsSent() throws {
         let source = try XCTUnwrap(URL(string: "https://example.com/x"))

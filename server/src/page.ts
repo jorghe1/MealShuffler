@@ -10,10 +10,17 @@ export class HttpError extends Error {
   // Written out rather than declared as a constructor parameter property: the tests run
   // under Node's strip-only TypeScript mode, which cannot compile that shorthand away.
   readonly status: number;
+  /**
+   * A stable code for the app to translate, when the status alone would say the wrong thing.
+   * A page that is too large and a request that is too large are both 413, and the app's
+   * advice for the second ("try fewer photos") is wrong for the first.
+   */
+  readonly code: string | undefined;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -73,7 +80,7 @@ export function assertFetchable(url: URL): void {
 }
 
 /** Reads at most `limit` bytes, cancelling the body rather than buffering the rest. */
-export async function readCapped(response: Response, limit: number): Promise<Uint8Array> {
+export async function readCapped(response: Response, limit: number, code?: string): Promise<Uint8Array> {
   const reader = response.body?.getReader();
   if (!reader) return new Uint8Array(0);
 
@@ -85,7 +92,7 @@ export async function readCapped(response: Response, limit: number): Promise<Uin
     total += value.byteLength;
     if (total > limit) {
       await reader.cancel();
-      throw new HttpError(413, "That page is too large to read.");
+      throw new HttpError(413, "That page is too large to read.", code);
     }
     chunks.push(value);
   }
@@ -230,21 +237,21 @@ export async function fetchPage(target: string): Promise<{ text: string; image: 
         headers: {
           // Several publishers reject the default agent outright, which used to surface in
           // the app as "no recipe found" for a page that had one.
-          "user-agent": "MealShuffler/1.0 (+https://mealshuffler.no)",
+          "user-agent": "MealShuffler/1.0 (recipe import)",
           accept: "text/html,application/xhtml+xml",
         },
       });
     } catch {
-      throw new HttpError(504, "That page took too long to answer.");
+      throw new HttpError(504, "That page took too long to answer.", "page_unreachable");
     }
 
     if ([301, 302, 303, 307, 308].includes(attempt.status)) {
       const location = attempt.headers.get("location");
-      if (!location) throw new HttpError(502, "That page could not be opened.");
+      if (!location) throw new HttpError(502, "That page could not be opened.", "page_unreachable");
       try {
         current = new URL(location, current);
       } catch {
-        throw new HttpError(502, "That page could not be opened.");
+        throw new HttpError(502, "That page could not be opened.", "page_unreachable");
       }
       continue;
     }
@@ -253,18 +260,25 @@ export async function fetchPage(target: string): Promise<{ text: string; image: 
     break;
   }
 
-  if (!response) throw new HttpError(502, "That link redirects too many times.");
-  if (!response.ok) throw new HttpError(502, "That page could not be opened.");
+  if (!response) throw new HttpError(502, "That link redirects too many times.", "page_unreachable");
+  if (!response.ok) throw new HttpError(502, "That page could not be opened.", "page_unreachable");
 
   const contentType = response.headers.get("content-type") ?? "";
   if (!/^\s*(text\/html|application\/xhtml\+xml|text\/plain)/i.test(contentType)) {
-    throw new HttpError(415, "That link is not a web page.");
+    throw new HttpError(415, "That link is not a web page.", "not_a_page");
   }
 
   const declared = Number(response.headers.get("content-length") ?? "0");
-  if (declared > MAX_PAGE_BYTES) throw new HttpError(413, "That page is too large to read.");
+  if (declared > MAX_PAGE_BYTES) throw new HttpError(413, "That page is too large to read.", "page_too_large");
 
-  const bytes = await readCapped(response, MAX_PAGE_BYTES);
+  // The whole fetch, body included, is under one timeout: a body that stalls aborts the read.
+  let bytes: Uint8Array;
+  try {
+    bytes = await readCapped(response, MAX_PAGE_BYTES, "page_too_large");
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(504, "That page took too long to answer.", "page_unreachable");
+  }
 
   // Honour the declared charset: Norwegian food sites still serve ISO-8859-1, where a
   // UTF-8 decode silently produces replacement characters.

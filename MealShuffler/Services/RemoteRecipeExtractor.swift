@@ -9,7 +9,9 @@ import Foundation
 struct RemoteRecipeExtractor: RecipeExtractor {
     struct Configuration {
         let baseURL: URL
-        var timeout: TimeInterval = 30
+        /// Longer than the service's own budget for a link: up to 10 s per fetch hop and
+        /// 25 s for the model. At 30 s the app gave up on answers that were on their way.
+        var timeout: TimeInterval = 45
 
         /// Reads the deployed URL from the bundle. Returns nil when unset or a placeholder.
         static func fromBundle(_ bundle: Bundle = .main) -> Configuration? {
@@ -33,13 +35,11 @@ struct RemoteRecipeExtractor: RecipeExtractor {
         self.session = session
     }
 
-    func extract(from url: URL) async throws -> ImportedRecipeDraft {
-        guard url.scheme?.lowercased() == "https" else { throw RecipeImportError.invalidURL }
+    func extract(from sharedURL: URL) async throws -> ImportedRecipeDraft {
+        guard sharedURL.scheme?.lowercased() == "https" else { throw RecipeImportError.invalidURL }
+        // Click tracking is neither the service's business nor part of the saved address.
+        let url = RecipeURLIdentity.cleaned(sharedURL)
         return try await send(Payload(url: url.absoluteString), source: .web(url))
-    }
-
-    func extract(fromImage data: Data) async throws -> ImportedRecipeDraft {
-        try await extract(fromImages: [data])
     }
 
     func extract(fromImages data: [Data], note: String = "") async throws -> ImportedRecipeDraft {
@@ -55,7 +55,7 @@ struct RemoteRecipeExtractor: RecipeExtractor {
 
     func extract(fromText text: String) async throws -> ImportedRecipeDraft {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw RecipeImportError.recipeNotFound }
+        guard !trimmed.isEmpty else { throw RecipeImportError.unreadableText }
         // The service refuses text over 40,000 UTF-16 units outright (MAX_MODEL_CHARS in
         // server/src/page.ts). Send the start of a longer paste rather than nothing: a recipe
         // that has not appeared by then is not going to.
@@ -87,6 +87,10 @@ struct RemoteRecipeExtractor: RecipeExtractor {
                 case "rate_limited": key = "Online imports are busy or have reached the service limit. Try again later."
                 case "too_large": key = "This source is too large. Try fewer photos or a shorter text."
                 case "unreadable_recipe", "invalid_recipe": key = "The recipe could not be read reliably. Check the source or use on-device recognition."
+                // The link itself, not the service: said so, rather than "unavailable".
+                case "page_unreachable": key = "That page could not be opened. Check the link and try again."
+                case "not_a_page": key = "That link does not lead to a web page."
+                case "page_too_large": key = "That page is too large to read."
                 default: key = "Online extraction is unavailable. Try again or use on-device recognition."
                 }
                 throw RecipeImportError.service(L10n.string(key))
@@ -152,7 +156,9 @@ struct RemoteRecipeExtractor: RecipeExtractor {
         let ingredients: [RemoteIngredient]
         let instructions: [String]
         let tags: [String]
-        let confidence: String
+        /// Never read: every draft is reviewed whatever the service thought of it. Optional
+        /// so a response that leaves it out still decodes.
+        let confidence: String?
         let heroImageURL: String?
 
         func draft(source: MealSource) -> ImportedRecipeDraft {

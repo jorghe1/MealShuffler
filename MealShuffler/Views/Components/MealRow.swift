@@ -23,12 +23,13 @@ struct MealRow: View {
             if let toggleFavorite {
                 Button(action: toggleFavorite) {
                     Image(systemName: isFavorite ? "heart.fill" : "heart")
-                        .foregroundStyle(isFavorite ? AppTheme.destructive : AppTheme.muted)
+                        // The app's green, not the delete colour: a favourite is nothing to warn about.
+                        .foregroundStyle(isFavorite ? AppTheme.accent : AppTheme.muted)
                         .iconButtonFrame()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(
-                    isFavorite ? L10n.string("Remove family favorite") : L10n.string("Mark as family favorite")
+                    isFavorite ? L10n.string("Remove favorite") : L10n.string("Mark as favorite")
                 )
             }
         }

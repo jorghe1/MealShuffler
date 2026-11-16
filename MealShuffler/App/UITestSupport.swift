@@ -1,7 +1,8 @@
 import Foundation
 
-/// Seams for MealShufflerUITests. Inert unless XCTest passes the launch arguments, and compiled
-/// out of release builds.
+/// Seams for MealShufflerUITests. Inert unless XCTest passes the launch arguments. Only the
+/// launch-argument check is compiled out of release builds: there `isUITesting` is always
+/// false, so `makeStore()` is never called, but it and `InMemoryStateRepository` still ship.
 enum UITestSupport {
     static var isUITesting: Bool {
         #if DEBUG

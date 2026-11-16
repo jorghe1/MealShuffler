@@ -127,22 +127,31 @@ final class PlanVarietyTests: XCTestCase {
         XCTAssertTrue(result.conflicts.isEmpty, "Satisfying both rules is not a conflict")
     }
 
+    /// The fallback pool is the whole library, reached when nothing the household kept fits.
+    /// Here the kept shelf has no fish, so fish Tuesday comes from the fallback pool, and the
+    /// same seeds are run with and without the dislike. Chance alone puts salmon on a sizeable
+    /// share of Tuesdays; the penalty (a quarter of the weight) must cut that clearly.
     func testDislikedMealsArePenalisedInTheFallbackPool() {
         let salmon = meals.first { $0.tags.contains(.fish) }!
-        // Only fish is allowed on Tuesday, so the pool is small and the penalty must show.
+        let kept = meals.filter { !$0.tags.contains(.fish) }
         let rules = [PlanningRule(title: "Fish Tuesday", constraint: .requiredOn(day: .day(.tuesday), matcher: .tag(.fish)))]
-        var picks: [UUID] = []
-        for seed in UInt64(0)..<40 {
-            let result = generator(seed: seed).generate(
-                preferredMeals: meals,
-                allMeals: meals,
-                rules: rules,
-                taste: TasteProfile(dislikedMealIDs: [salmon.id])
-            )
-            if let id = result.plan[.tuesday]?.mealID { picks.append(id) }
+        func salmonTuesdays(_ taste: TasteProfile) -> Int {
+            (UInt64(0)..<120).filter { seed in
+                let result = generator(seed: seed &* 2_654_435_761).generate(
+                    preferredMeals: kept,
+                    allMeals: meals,
+                    rules: rules,
+                    taste: taste
+                )
+                return result.plan[.tuesday]?.mealID == salmon.id
+            }.count
         }
-        XCTAssertFalse(picks.isEmpty)
-        let salmonShare = Double(picks.filter { $0 == salmon.id }.count) / Double(picks.count)
-        XCTAssertLessThan(salmonShare, 0.4, "A disliked meal should be uncommon even when it fits the rule")
+        let neutral = salmonTuesdays(.empty)
+        let disliked = salmonTuesdays(TasteProfile(dislikedMealIDs: [salmon.id]))
+        XCTAssertGreaterThan(neutral, 6, "Without the dislike salmon should land on some Tuesdays")
+        XCTAssertLessThan(
+            Double(disliked), Double(neutral) * 0.6,
+            "A disliked meal should be clearly rarer in the fallback pool: \(disliked) against \(neutral)"
+        )
     }
 }

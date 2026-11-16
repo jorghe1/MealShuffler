@@ -137,11 +137,9 @@ const RequestSchema = z.object({
   url: z.string().url().max(8000).optional(),
   text: z.string().trim().min(1).max(MAX_MODEL_CHARS).optional(),
   images: z.array(ImageInput).min(1).max(5).optional(),
-  imageBase64: ImageInput.shape.data.optional(),
-  imageMediaType: ImageInput.shape.mediaType.optional(),
 }).strict().refine(body => {
-  const sources = Number(!!body.url) + Number(!!body.images) + Number(!!body.imageBase64);
-  return sources <= 1 && (sources === 1 || !!body.text) && (!body.imageMediaType || !!body.imageBase64);
+  const sources = Number(!!body.url) + Number(!!body.images);
+  return sources <= 1 && (sources === 1 || !!body.text);
 }, "Provide one recipe source, with optional text context.");
 
 function json(body: unknown, status = 200, code?: string): Response {
@@ -199,7 +197,9 @@ export function clampRecipe(recipe: Recipe): Recipe {
 }
 
 // Not exported: a Worker's main module may export only handlers and Durable Object classes.
-const DEFAULT_EXTRACTION_MODEL = "claude-opus-5";
+// The same model wrangler.toml names. A deploy that lost the variable must not silently move
+// every import to a model costing fifty times as much per token.
+const DEFAULT_EXTRACTION_MODEL = "claude-haiku-5-5";
 
 async function extract(
   client: Anthropic,
@@ -309,9 +309,14 @@ export async function handleRequest(request: Request, env: Env,
     const page = await handlePublicPage(request, env.APP_STORE_URL);
     if (page) return page;
 
+    const url = new URL(request.url);
+    // Someone opening the bare address gets the support page, not a JSON error.
+    if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/") {
+      return new Response(null, { status: 302, headers: { location: "/support", "cache-control": "no-store" } });
+    }
+
     if (request.method !== "POST") return json({ error: "Use POST." }, 405);
 
-    const url = new URL(request.url);
     if (url.pathname !== "/v1/recipes/extract") return json({ error: "Not found." }, 404);
 
     // Before the rate limiters and the budget, so a refused request costs nobody anything.
@@ -354,31 +359,9 @@ export async function handleRequest(request: Request, env: Env,
           source: { type: "base64" as const, media_type: image.mediaType, data: image.data },
         }));
         content.push({ type: "text", text: sourceBlock("Extract this recipe in page order.", body.text ?? "") });
-      } else if (body.imageBase64) {
-        const mediaType = body.imageMediaType ?? "image/jpeg";
-        if (!/^image\/(jpeg|png|webp|gif)$/.test(mediaType)) {
-          return json({ error: "Unsupported image type." }, 415);
-        }
-        // base64 is 4/3 the byte size of the original, plus padding.
-        if (body.imageBase64.length > Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 4) {
-          return json({ error: "That image is too large." }, 413);
-        }
-        content = [
-          {
-            type: "image",
-            source: { type: "base64", media_type: mediaType as "image/jpeg", data: body.imageBase64 },
-          },
-          { type: "text", text: "Extract the recipe shown in this photo." },
-        ];
       } else if (body.text) {
         content = [
-          {
-            type: "text",
-            text: sourceBlock(
-              "Extract the recipe from this text.",
-              body.text.slice(0, MAX_MODEL_CHARS),
-            ),
-          },
+          { type: "text", text: sourceBlock("Extract the recipe from this text.", body.text) },
         ];
       } else {
         return json({ error: "Provide a url, text or image." }, 400);
@@ -397,7 +380,7 @@ export async function handleRequest(request: Request, env: Env,
       )) throw new HttpError(502, "Some ingredient amounts could not be read reliably. Check the source and try again.");
       return json({ ...recipe, heroImageURL });
     } catch (error) {
-      if (error instanceof HttpError) return json({ error: error.message }, error.status);
+      if (error instanceof HttpError) return json({ error: error.message }, error.status, error.code);
       if (error instanceof Anthropic.RateLimitError) {
         return json({ error: "Busy right now. Try again shortly." }, 429);
       }

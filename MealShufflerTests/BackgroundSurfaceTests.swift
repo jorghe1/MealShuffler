@@ -28,7 +28,8 @@ final class BackgroundSurfaceTests: XCTestCase {
             repository: UserDefaultsStateRepository(defaults: defaults),
             random: SeededRandomSource(seed: seed),
             widgetRefresher: widgets,
-            reminderService: reminders
+            reminderService: reminders,
+            widgetSummaryDefaults: defaults
         )
         return Harness(store: store, widgets: widgets, reminders: reminders, defaults: defaults, suite: suite)
     }
@@ -65,22 +66,32 @@ final class BackgroundSurfaceTests: XCTestCase {
         )
     }
 
-    func testTickingOffAGroceryItemDoesNotDisturbTheWidget() throws {
+    /// The widget shows how much is left to buy, so a tick has to reach it -- once. It does not
+    /// change what is for dinner, so the reminders are left alone.
+    func testTickingOffAGroceryItemReloadsTheWidgetOnceAndLeavesTheReminders() async throws {
         let harness = try makeHarness()
         defer { harness.defaults.removePersistentDomain(forName: harness.suite) }
 
         harness.store.completeOnboarding()
         harness.store.flushPendingWrites()
-        let before = harness.widgets.reloadCount
+        _ = await waitUntil { harness.reminders.rescheduleCount > 0 }
+        // Let any scheduling already on its way land before counting.
+        await harness.store.refreshRemindersAndWidget()?.value
+        let reloadsBefore = harness.widgets.reloadCount
+        let reschedulesBefore = harness.reminders.rescheduleCount
 
         let item = try XCTUnwrap(harness.store.groceryItems.first)
         harness.store.toggleGroceryItem(item)
         harness.store.flushPendingWrites()
 
-        XCTAssertEqual(
-            harness.widgets.reloadCount, before,
-            "Shopping progress does not change what is for dinner"
-        )
+        XCTAssertEqual(harness.widgets.reloadCount, reloadsBefore + 1,
+                       "The shopping count on the widget follows the tick")
+        XCTAssertEqual(WidgetSummary.load(from: harness.defaults).groceryRemaining,
+                       harness.store.groceryItems.filter { !harness.store.checkedGroceryIDs.contains($0.id) }.count)
+        // Give a stray reschedule the chance to show up before saying there was none.
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(harness.reminders.rescheduleCount, reschedulesBefore,
+                       "Shopping progress does not change what is for dinner")
     }
 
     // MARK: - Reminders
@@ -238,8 +249,19 @@ final class BackgroundSurfaceTests: XCTestCase {
         defer { harness.defaults.removePersistentDomain(forName: harness.suite) }
         harness.store.completeOnboarding()
 
+        let item = try XCTUnwrap(harness.store.groceryItems.first)
         let generation = Task { await harness.store.generateInBackground(nextWeek: true) }
-        if let item = harness.store.groceryItems.first { harness.store.toggleGroceryItem(item) }
+        // Wait until the shuffle is under way and suspended on its worker. The tick used to
+        // land before the task had even started, so this passed with or without the fix.
+        // Yielding, not sleeping: the generation's continuation also needs the main actor,
+        // so while this test holds it the shuffle cannot finish behind its back.
+        var yields = 0
+        while !harness.store.isGenerating && yields < 1_000 {
+            await Task.yield()
+            yields += 1
+        }
+        XCTAssertTrue(harness.store.isGenerating, "The tick must land while the shuffle runs")
+        harness.store.toggleGroceryItem(item)
         await generation.value
         XCTAssertNotNil(harness.store.nextWeekPlan, "The shuffled week arrived")
     }

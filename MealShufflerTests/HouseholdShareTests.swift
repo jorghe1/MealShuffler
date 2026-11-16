@@ -133,6 +133,15 @@ final class HouseholdShareTests: XCTestCase {
         XCTAssertFalse(meal.isBuiltIn)
     }
 
+    /// A recipe saved with Facebook's click id still had it; a shared one must not.
+    func testASharedRecipeLinkLeavesWithoutClickTracking() throws {
+        let saved = try XCTUnwrap(URL(string: "https://example.com/oppskrift?id=7&fbclid=abc&utm_source=fb#steg"))
+        let meal = Meal(name: "Fiskegrateng", subtitle: "", emoji: "🐟", prepMinutes: 40, tags: [.fish],
+                        ingredients: [], source: .web(saved))
+        let shared = SharedRecipe(meal: meal)
+        XCTAssertEqual(shared.source?.absoluteString, "https://example.com/oppskrift?id=7#steg")
+    }
+
     // MARK: - Receiving, in a store
 
     /// A friend's list never overrides this household's own rules.

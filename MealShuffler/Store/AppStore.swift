@@ -105,6 +105,15 @@ final class AppStore {
     /// grocery tick does not reschedule seven notifications.
     @ObservationIgnored private var lastBackgroundSignature: Int?
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
+    /// Where the widget summary is written. The App Group in the app; a test's own suite in
+    /// tests, which wrote into the real shared defaults before.
+    private let widgetSummaryDefaults: UserDefaults
+    /// Counts changes asked to be saved, and the newest of them a write has carried, so a
+    /// flush with nothing new to write does not rewrite the whole state. Every move to the
+    /// background and every `.inactive` flushed, changed or not.
+    @ObservationIgnored private var saveRequests = 0
+    @ObservationIgnored private var savedRequests = 0
+    private var hasUnsavedChanges: Bool { saveRequests != savedRequests }
     private static let feedbackRetentionDays = 400
     private static let feedbackEventLimit = 2_000
     private static let archiveLimit = 26
@@ -129,8 +138,19 @@ final class AppStore {
     }
 
     /// Test seam: a disposable defaults suite instead of the shared container.
+    ///
+    /// Everything stays inside the test: the widget and the reminders are recorded rather
+    /// than reloaded and scheduled, and the widget summary goes to the same suite. Such a
+    /// store used to reload real widgets, ask for notification permission and write the
+    /// summary into the App Group the installed app reads.
     convenience init(defaults: UserDefaults, random: RandomSource = SystemRandomSource()) {
-        self.init(repository: UserDefaultsStateRepository(defaults: defaults), random: random)
+        self.init(
+            repository: UserDefaultsStateRepository(defaults: defaults),
+            random: random,
+            widgetRefresher: RecordingWidgetRefresher(),
+            reminderService: RecordingReminderScheduler(authorized: false),
+            widgetSummaryDefaults: defaults
+        )
     }
 
     convenience init(random: RandomSource = SystemRandomSource()) {
@@ -141,12 +161,15 @@ final class AppStore {
         repository: any AppStateRepository,
         random: RandomSource = SystemRandomSource(),
         widgetRefresher: any WidgetRefreshing = WidgetKitRefresher(),
-        reminderService: any ReminderScheduling = DinnerReminderService()
+        reminderService: any ReminderScheduling = DinnerReminderService(),
+        widgetSummaryDefaults: UserDefaults = AppGroup.defaults
     ) {
         self.repository = repository
         self.widgetRefresher = widgetRefresher
         self.reminderService = reminderService
+        self.widgetSummaryDefaults = widgetSummaryDefaults
         generator = MealPlanGenerator(random: random)
+        var startedEmpty = false
         if let state = repository.load() {
             hasCompletedOnboarding = state.hasCompletedOnboarding
             memberPreferences = state.memberPreferences
@@ -176,7 +199,7 @@ final class AppStore {
         } else {
             hasCompletedOnboarding = false
             memberPreferences = [:]
-            rules = PlanningRule.starterRules(meals: SampleMeals.all)
+            rules = PlanningRule.starterRules()
             plan = .empty
             checkedGroceryIDs = []
             stockedGroceryIDs = []
@@ -197,12 +220,17 @@ final class AppStore {
             groceryReminderEnabled = false
             groceryReminderWeekday = .saturday
             groceryReminderHour = 10
+            startedEmpty = true
         }
         let memberIDs = Set(household.members.map(\.id))
         memberPreferences = memberPreferences.filter { memberIDs.contains($0.key) }
         rules.removeAll { rule in if case .dislikedBy(let id)? = rule.constraint.matcher { return !memberIDs.contains(id) }; return false }
         isRestoring = false
+        seedFirstCookedIfNeeded()
         persistenceError = repository.recoveryNotice
+        // Nothing readable on disk, or a household read from a backup copy: what is in memory
+        // is not what the state file holds, so the first flush writes it.
+        if startedEmpty || persistenceError != nil { saveRequests += 1 }
         shoppingAmounts = Dictionary(builtGroceryItems
             .map { ($0.id, $0.quantity) }, uniquingKeysWith: +)
         inviteNotice = nil
@@ -217,6 +245,27 @@ final class AppStore {
         // Unconditional: permission may have been granted in Settings.app since the last
         // launch, in which case nothing has changed here but nothing is scheduled either.
         refreshBackgroundSurfaces(force: true)
+    }
+
+    // MARK: - First cooked
+
+    /// Remembers the earliest day each dish was cooked, which the feedback log cannot: it
+    /// keeps 400 days, so a dish cooked every year looked new again once its first year had
+    /// been pruned.
+    private func noteFirstCooked(_ events: [MealFeedbackEvent]) {
+        var dates = householdTools.firstCookedDates ?? [:]
+        for event in events where event.kind == .cooked {
+            let date = event.plannedDate ?? event.timestamp
+            if let existing = dates[event.mealID], existing <= date { continue }
+            dates[event.mealID] = date
+        }
+        if dates != householdTools.firstCookedDates { householdTools.firstCookedDates = dates }
+    }
+
+    /// Fills the map once from the history still kept, for a household saved before it existed.
+    private func seedFirstCookedIfNeeded() {
+        guard householdTools.firstCookedDates == nil, feedbackEvents.contains(where: { $0.kind == .cooked }) else { return }
+        noteFirstCooked(feedbackEvents)
     }
 
     // MARK: - Week rollover
@@ -247,6 +296,9 @@ final class AppStore {
             return
         }
         guard plan.startDate < currentWeekStart else { return }
+        // What was typed in by hand and not yet bought is still to buy: "batteries" does not
+        // stop being needed because Monday came. The plan's own items follow the new week.
+        let unboughtManualItems = manualGroceryItems.filter { !checkedGroceryIDs.contains($0.groceryID) }
         householdTools.shoppingSessions[shoppingPeriodID] = ShoppingSession(checked: checkedGroceryIDs, stocked: stockedGroceryIDs, manual: manualGroceryItems, amounts: shoppingAmounts)
         let wasDefaultPeriod = householdTools.shoppingStart == nil || shoppingEnd < currentWeekStart
         if wasDefaultPeriod { householdTools.shoppingStart = nil; householdTools.shoppingEnd = nil }
@@ -275,10 +327,24 @@ final class AppStore {
         undoCheckpoint = nil
         if wasDefaultPeriod {
             let session = householdTools.shoppingSessions[shoppingPeriodID] ?? ShoppingSession()
-            checkedGroceryIDs = session.checked; stockedGroceryIDs = session.stocked; manualGroceryItems = session.manual
+            checkedGroceryIDs = session.checked; stockedGroceryIDs = session.stocked
+            let present = Set(session.manual.map(\.id))
+            manualGroceryItems = session.manual + unboughtManualItems.filter { !present.contains($0.id) }
         }
         pruneShoppingSessions(now: now, calendar: calendar)
+        pruneCooks(before: currentWeekStart, calendar: calendar)
         refreshConflicts()
+    }
+
+    /// Cook assignments are kept by date, so they need no moving when the week turns, only
+    /// clearing out once they are a fortnight old.
+    private func pruneCooks(before weekStart: Date, calendar: Calendar) {
+        guard let cooks = householdTools.cooks,
+              let cutoffDate = calendar.date(byAdding: .day, value: -14, to: weekStart) else { return }
+        // yyyy-MM-dd stamps sort as text in date order.
+        let cutoff = WidgetSummary.stamp(for: cutoffDate, calendar: calendar)
+        let kept = cooks.filter { $0.key >= cutoff }
+        if kept.count != cooks.count { householdTools.cooks = kept }
     }
 
     /// The same week, on this time zone's calendar.
@@ -294,6 +360,11 @@ final class AppStore {
     /// Builds a plan for the week after this one, without disturbing the current week.
     func planNextWeek() {
         rememberForUndo(L10n.string("Next week"))
+        generateNextWeek()
+    }
+
+    /// `planNextWeek` without taking an undo checkpoint, for a caller that took one already.
+    private func generateNextWeek() {
         let start = WeekAnchor.startOfNextWeek(after: plan.startDate)
         let result = generator.generate(
             preferredMeals: preferredMeals,
@@ -410,7 +481,11 @@ final class AppStore {
             groceryEnabled: groceryReminderEnabled,
             groceryWeekday: groceryReminderWeekday,
             groceryHour: groceryReminderHour,
-            cooks: cookNamesByDay
+            cooks: cookNamesByDay,
+            // Only a period the household chose: without one the list follows the week, which
+            // is what the reminder counts by itself.
+            shoppingPeriodStart: householdTools.shoppingStart,
+            shoppingPeriodEnd: householdTools.shoppingEnd
         )
     }
 
@@ -444,6 +519,10 @@ final class AppStore {
         hasher.combine(nextWeekContexts)
         // The widget and the reminders name who cooks.
         hasher.combine(household.members)
+        hasher.combine(householdTools.cooks)
+        // The shopping reminder counts the dinners in the shopping period.
+        hasher.combine(householdTools.shoppingStart)
+        hasher.combine(householdTools.shoppingEnd)
         // Cooked days show a tick on the widget.
         hasher.combine(feedbackEvents.filter { $0.kind == .cooked }.count)
         return hasher.finalize()
@@ -456,9 +535,12 @@ final class AppStore {
     /// place that forgot to call the old `refreshReminders()` was a day announcing the meal
     /// it replaced -- swapping two days was one of them -- and the widget had no such call
     /// anywhere at all, so it showed a stale dinner until its timeline happened to expire.
-    private func refreshBackgroundSurfaces(force: Bool = false) {
+    ///
+    /// Returns whether it refreshed, which is whether the widget was asked to reload.
+    @discardableResult
+    private func refreshBackgroundSurfaces(force: Bool = false) -> Bool {
         let signature = backgroundSignature
-        guard force || signature != lastBackgroundSignature else { return }
+        guard force || signature != lastBackgroundSignature else { return false }
         lastBackgroundSignature = signature
 
         widgetRefresher.reload()
@@ -470,6 +552,7 @@ final class AppStore {
             await previous?.value
             await service.reschedule(schedule)
         }
+        return true
     }
 
     /// Re-derives the widget and the notification schedule from the plan as it stands.
@@ -591,15 +674,28 @@ final class AppStore {
     func addFreezerBatch(_ meal: Meal, portions: Double, label: String) {
         guard portions > 0, portions.isFinite else { return }
         householdTools.freezer.append(FreezerBatch(recipe: meal, portions: portions, label: label))
+        // Undo puts the whole freezer back, which would now take this batch with it.
+        undoCheckpoint = nil
         refreshConflicts()
     }
 
+    /// Taking portions out by hand. Undo restores the freezer wholesale, so a checkpoint
+    /// taken before this would put the portions back.
     func consumeFreezerBatch(_ id: UUID, portions: Double) {
+        guard takeFromFreezer(id, portions: portions) else { return }
+        undoCheckpoint = nil
+    }
+
+    /// The portions leave the freezer. Shared by the manual path and marking a freezer dinner
+    /// cooked, which is itself the change its checkpoint undoes.
+    @discardableResult
+    private func takeFromFreezer(_ id: UUID, portions: Double) -> Bool {
         guard let index = householdTools.freezer.firstIndex(where: { $0.id == id }), portions > 0,
-              householdTools.freezer[index].portions >= portions else { return }
+              householdTools.freezer[index].portions >= portions else { return false }
         householdTools.freezer[index].portions -= portions
         householdTools.freezer.removeAll { $0.portions <= 0 }
         refreshConflicts()
+        return true
     }
 
     /// Matches on the name alone: a staple is "we always have olive oil", not "we always have
@@ -616,21 +712,56 @@ final class AppStore {
     func setStaple(_ item: GroceryItem, isStaple: Bool) {
         let key = AppStore.stapleKey(item.name)
         if isStaple {
+            rememberStapleName(item.name, for: key)
             pantryStaples.insert(key)
             checkedGroceryIDs.remove(item.id)
             stockedGroceryIDs.remove(item.id)
         } else {
+            forgetStapleNames([key])
             pantryStaples.remove(key)
         }
     }
 
+    /// A staple typed in on the staples screen, kept under the name it was typed as.
+    func addStaple(named name: String) {
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = AppStore.stapleKey(cleaned)
+        guard !key.isEmpty else { return }
+        rememberStapleName(cleaned, for: key)
+        pantryStaples.insert(key)
+    }
+
     func removeStaples(_ keys: Set<String>) {
         guard !keys.isEmpty else { return }
+        forgetStapleNames(keys)
         pantryStaples.subtract(keys)
+    }
+
+    /// The match key is folded for matching ("kal" for "kål"), which is no way to show it.
+    private func rememberStapleName(_ name: String, for key: String) {
+        var names = householdTools.stapleNames ?? [:]
+        guard names[key] != name else { return }
+        names[key] = name
+        householdTools.stapleNames = names
+    }
+
+    private func forgetStapleNames(_ keys: Set<String>) {
+        guard var names = householdTools.stapleNames, keys.contains(where: { names[$0] != nil }) else { return }
+        for key in keys { names.removeValue(forKey: key) }
+        householdTools.stapleNames = names
     }
 
     /// Staples in the order they read, for a screen that lists them.
     var pantryStapleNames: [String] { pantryStaples.sorted() }
+
+    /// Staples with the name to show for each: the name the household typed, or for a staple
+    /// saved before names were kept, its key with a capital first letter.
+    var pantryStapleList: [PantryStaple] {
+        let names = householdTools.stapleNames ?? [:]
+        return pantryStaples.map { key in
+            PantryStaple(key: key, name: names[key] ?? (key.prefix(1).uppercased() + String(key.dropFirst())))
+        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
 
     /// Items set aside as already owned. Surfaced so they can be put back.
     var stockedItems: [GroceryItem] {
@@ -814,11 +945,13 @@ final class AppStore {
     }
 
     func updateNextWeekContext(_ context: DayPlanContext, for day: Weekday) {
+        // Taken before the context changes, so undo puts the day settings back too. Planning
+        // a week that did not exist yet used to take a second checkpoint after the change.
         rememberForUndo(L10n.string("Next week"))
         let start = WeekAnchor.startOfNextWeek(after: plan.startDate)
         let before = contexts(forWeek: start)[day] ?? DayPlanContext(diners: householdSize)
         nextWeekContexts[day] = context
-        guard let next = nextWeekPlan else { planNextWeek(); return }
+        guard let next = nextWeekPlan else { generateNextWeek(); return }
         let after = contexts(forWeek: start)[day] ?? context
         if let item = next[day], dinnerStillFits(item, from: before, to: after) {
             var kept = next
@@ -839,6 +972,10 @@ final class AppStore {
         for index in updated.meals.indices { updated.meals[index].isLocked = locks[updated.meals[index].day] ?? false }
         nextWeekPlan = updated
         nextWeekConflicts = result.conflicts
+        // As `updateContext` does for this week: leftovers relinked, and ticks kept only for
+        // what is still on the list.
+        refreshConflicts()
+        reconcileGroceryChecks()
         noteReplacedDinner(previousMeal, by: updated[day], mode: before.mode == after.mode ? after.mode : nil)
     }
 
@@ -869,7 +1006,13 @@ final class AppStore {
             actionNotice = L10n.string("Only dinners still to cook can be swapped. Change other arrangements in the day settings."); return
         }
         rememberForUndo(L10n.string("Next week"))
+        // As `swapMeals` does for this week: each dinner is cooked for the day it moves to,
+        // and neither day stays locked to a dish it no longer has.
         let firstID = first.mealID; first.mealID = second.mealID; second.mealID = firstID
+        let firstContext = context(for: firstDay, nextWeek: true)
+        let secondContext = context(for: secondDay, nextWeek: true)
+        first.servings = firstContext.cookedServings; first.portionScale = firstContext.portionScale; first.isLocked = false
+        second.servings = secondContext.cookedServings; second.portionScale = secondContext.portionScale; second.isLocked = false
         next[firstDay] = first; next[secondDay] = second; nextWeekPlan = next
         refreshConflicts(); reconcileGroceryChecks()
     }
@@ -878,9 +1021,14 @@ final class AppStore {
         rememberForUndo(L10n.string("Next week"))
         let start = WeekAnchor.startOfNextWeek(after: plan.startDate)
         var context = self.context(for: day, nextWeek: true)
-        context.mode = .cook; context.overridesDinnerMode = true
-        context.leftoverSourceDay = nil
-        nextWeekContexts[day] = context
+        // Stored only when the evening changes, as `setMeal` does: storing the resolved day
+        // every time froze its diners and attendance, so it no longer followed the household
+        // size or the home patterns.
+        if context.mode != .cook {
+            context.mode = .cook; context.overridesDinnerMode = true
+            context.leftoverSourceDay = nil
+            nextWeekContexts[day] = context
+        }
         var next = nextWeekPlan ?? WeeklyPlan(startDate: start, meals: [])
         next[day] = PlannedMeal(day: day, mealID: meal.id, isLocked: true, servings: context.cookedServings, portionScale: context.portionScale)
         nextWeekPlan = next
@@ -1424,13 +1572,19 @@ final class AppStore {
 
     private func recordCooked(_ meal: Meal, on day: Weekday, date: Date) {
         guard !feedbackEvents.contains(where: { $0.kind == .cooked && $0.mealID == meal.id && $0.plannedDate.map { Calendar.current.isDate($0, inSameDayAs: date) } == true }) else { return }
-        rememberForUndo(L10n.string("Cooked"))
-        if Calendar.current.isDate(date, inSameDayAs: plan.date(for: day)), var item = plan[day], let batch = item.freezerBatch, item.freezerConsumed != true {
+        var freezerDinner: PlannedMeal?
+        if Calendar.current.isDate(date, inSameDayAs: plan.date(for: day)), let item = plan[day], let batch = item.freezerBatch, item.freezerConsumed != true {
             guard householdTools.freezer.first(where: { $0.id == batch.id }).map({ $0.portions >= item.effectiveServings }) == true else {
                 actionNotice = L10n.string("Not enough freezer portions for %@.", day.nameInSentence); return
             }
+            freezerDinner = item
+        }
+        // Only once the action is going ahead: a refused one used to replace the checkpoint
+        // of the change before it with a copy of the unchanged state.
+        rememberForUndo(L10n.string("Cooked"))
+        if var item = freezerDinner, let batch = item.freezerBatch {
             item.freezerConsumed = true; plan[day] = item
-            consumeFreezerBatch(batch.id, portions: item.effectiveServings)
+            takeFromFreezer(batch.id, portions: item.effectiveServings)
         }
         appendFeedback(MealFeedbackEvent(mealID: meal.id, kind: .cooked, weekday: day, plannedDate: date, recipeSnapshot: meal))
         // A toast, not an alert: it went as asked. The alert also collided with the photo sheet
@@ -1469,6 +1623,10 @@ final class AppStore {
     }
 
     private func appendFeedback(_ event: MealFeedbackEvent) {
+        if event.kind == .cooked {
+            seedFirstCookedIfNeeded()
+            noteFirstCooked([event])
+        }
         feedbackEvents = Self.prunedFeedback(feedbackEvents + [event])
     }
 
@@ -1485,6 +1643,10 @@ final class AppStore {
 
     func clearHistory() {
         feedbackEvents = []
+        // The history is gone, so no dish has been cooked before.
+        householdTools.firstCookedDates = nil
+        // Undo restores the feedback wholesale and would bring the history back.
+        undoCheckpoint = nil
     }
 
     @discardableResult
@@ -1541,9 +1703,21 @@ final class AppStore {
             customMeals[index].updatedBy = DeviceIdentity.current
         }
         favoriteMealIDs.subtract(ids)
-        let affected = Set(plan.meals.filter { $0.mealID.map(ids.contains) ?? false }.map(\.day))
-        plan.meals.removeAll { $0.mealID.map(ids.contains) ?? false }
+        // Undo would put the deleted dish back on the plan.
+        undoCheckpoint = nil
+        // Only days still to come are drawn again. A dinner already cooked, or an evening
+        // already past, happened: re-rolling it rewrote what the household ate.
+        let today = Calendar.current.startOfDay(for: .now)
+        let affected = Set(plan.meals.filter { item in
+            guard item.mealID.map(ids.contains) ?? false else { return false }
+            let isPast = hasCompletedOnboarding && plan.date(for: item.day) < today
+            return !isPast && !isCompleted(on: item.day)
+        }.map(\.day))
+        plan.meals.removeAll { affected.contains($0.day) }
         if var next = nextWeekPlan {
+            // A dinner day left with no dish read as planned; without its entry it reads as
+            // not planned, which is what it is.
+            next.meals.removeAll { $0.kind == .meal && ($0.mealID.map(ids.contains) ?? false) }
             for index in next.meals.indices where next.meals[index].mealID.map(ids.contains) ?? false {
                 next.meals[index].mealID = nil
                 next.meals[index].isLocked = false
@@ -1678,7 +1852,13 @@ final class AppStore {
         memberPreferences = [:]
         plan = .empty
         dayContexts = [:]
+        conflicts = []
+        // "Start over" says the weekly plan is reset; next week is part of it.
+        nextWeekPlan = nil
+        nextWeekContexts = [:]
+        nextWeekConflicts = []
         checkedGroceryIDs = []
+        stockedGroceryIDs = []
     }
 
     func explanation(for day: Weekday) -> String? {
@@ -1905,6 +2085,7 @@ final class AppStore {
     /// whole state, so a single shuffle used to write the entire blob several times over.
     private func save() {
         guard !isRestoring else { return }
+        saveRequests += 1
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
@@ -1919,28 +2100,51 @@ final class AppStore {
     private func writeStateInBackground() {
         reconcileGroceryChecks()
         let snapshot = makeSnapshot()
+        let request = saveRequests
         let repository = self.repository
         writeQueue.async {
             // A `let`: a captured `var` in the main-actor task is a concurrency error.
             let failure: String?
             do { try repository.saveOrThrow(snapshot); failure = nil } catch { failure = error.localizedDescription }
-            Task { @MainActor [weak self] in self?.finishWrite(failure: failure) }
+            Task { @MainActor [weak self] in self?.finishWrite(failure: failure, request: request) }
         }
     }
 
-    private func finishWrite(failure: String?) {
+    private func finishWrite(failure: String?, request: Int) {
         if let failure {
             persistenceError = failure
             return
         }
         persistenceError = nil
+        // Changes asked for after this snapshot was taken are still unsaved.
+        savedRequests = max(savedRequests, request)
         // After the write, never before: the widget reads the saved blob in another process.
-        refreshBackgroundSurfaces()
-        publishWidgetSummary()
+        refreshAfterWrite()
+    }
+
+    /// The widget summary first, then the plan-derived surfaces, so a reload never reads the
+    /// summary from before the write.
+    ///
+    /// A grocery tick changes the summary but not the background signature, which leaves
+    /// grocery state out so a tick does not reschedule every reminder. The widget's shopping
+    /// count still has to move, so a changed summary reloads the widget by itself -- once,
+    /// and not when the plan-derived refresh reloaded it already.
+    private func refreshAfterWrite(force: Bool = false) {
+        let summaryChanged = writeWidgetSummary(reloadingWidget: false)
+        let reloaded = refreshBackgroundSurfaces(force: force)
+        if summaryChanged && !reloaded { widgetRefresher.reload() }
     }
 
     /// What the widget shows but cannot compute: the shopping list, and which days are cooked.
-    func publishWidgetSummary() {
+    ///
+    /// Returns whether the summary changed. A changed summary reloads the widget, which reads
+    /// it only on a timeline pass.
+    @discardableResult
+    func publishWidgetSummary() -> Bool {
+        writeWidgetSummary(reloadingWidget: true)
+    }
+
+    private func writeWidgetSummary(reloadingWidget: Bool) -> Bool {
         let remaining = groceryItems.filter { !checkedGroceryIDs.contains($0.id) }
         let ordered = aisleOrder.flatMap { aisle in remaining.filter { $0.aisle == aisle } }
         let cutoff = Calendar.current.date(byAdding: .day, value: -8, to: .now) ?? .distantPast
@@ -1951,8 +2155,10 @@ final class AppStore {
         let summary = WidgetSummary(groceryRemaining: remaining.count,
                                     groceryPreview: ordered.prefix(4).map(\.name),
                                     cookedStamps: cooked)
-        guard summary != WidgetSummary.load() else { return }
-        summary.save()
+        guard summary != WidgetSummary.load(from: widgetSummaryDefaults) else { return false }
+        summary.save(to: widgetSummaryDefaults)
+        if reloadingWidget { widgetRefresher.reload() }
+        return true
     }
 
     /// Records dinners marked cooked from the widget, which cannot reach the store itself.
@@ -1964,9 +2170,13 @@ final class AppStore {
 
     /// Writes any debounced change straight away. Call before the app can be suspended,
     /// otherwise a change made in the last fraction of a second is lost.
+    ///
+    /// A no-op when everything is written already, except after a failed write: "Try again"
+    /// relies on this writing whatever the state.
     func flushPendingWrites() {
         pendingSave?.cancel()
         pendingSave = nil
+        guard hasUnsavedChanges || persistenceError != nil else { return }
         writeState()
     }
 
@@ -2038,7 +2248,9 @@ final class AppStore {
         undoCheckpoint = nil
         shoppingAmounts = Dictionary(builtGroceryItems.map { ($0.id, $0.quantity) }, uniquingKeysWith: +)
         refreshConflicts()
+        seedFirstCookedIfNeeded()
         let restored = makeSnapshot()
+        let request = saveRequests
         let repository = self.repository
         // Through the write queue, like `writeState()`. Written straight from here, a
         // background write already queued with the old state could land after this one and
@@ -2055,8 +2267,10 @@ final class AppStore {
             save()
             throw error
         }
+        savedRequests = request
         // The widget's shopping count and cooked ticks come from the summary, not the file.
-        refreshPendingCaptures(); publishWidgetSummary(); refreshBackgroundSurfaces(force: true)
+        refreshPendingCaptures()
+        refreshAfterWrite(force: true)
     }
 
     @discardableResult
@@ -2066,6 +2280,7 @@ final class AppStore {
         let previousAmounts = shoppingAmounts
         reconcileGroceryChecks()
         let snapshot = makeSnapshot()
+        let request = saveRequests
         let repository = self.repository
         // Through the write queue, so it waits for any background write still in flight and
         // nothing older can land after it.
@@ -2079,9 +2294,16 @@ final class AppStore {
             return false
         }
         persistenceError = nil
+        savedRequests = max(savedRequests, request)
         // After the write, never before: the widget reads the saved blob in another process.
-        refreshBackgroundSurfaces()
-        publishWidgetSummary()
+        refreshAfterWrite()
         return true
     }
+}
+
+/// A pantry staple: the folded key it matches by, and the name it is shown as.
+struct PantryStaple: Identifiable, Hashable {
+    let key: String
+    let name: String
+    var id: String { key }
 }

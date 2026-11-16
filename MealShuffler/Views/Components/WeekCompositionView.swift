@@ -47,6 +47,7 @@ struct WeekCompositionView: View {
 
     /// Only days that are actually cooked. Leftovers repeat a dinner that is already
     /// counted, and away and takeaway days are not food this household is choosing.
+    /// Worked out once per render in `body` and passed down: every use used to recount.
     private var counts: [(category: Category, count: Int)] {
         var tally: [Category: Int] = [:]
         for item in plan.meals where item.kind == .meal {
@@ -60,15 +61,15 @@ struct WeekCompositionView: View {
         }
     }
 
-    private var total: Int { counts.reduce(0) { $0 + $1.count } }
-
-    private var summary: String {
+    private static func summary(of counts: [(category: Category, count: Int)]) -> String {
         counts
             .map { L10n.string("%ld %@", $0.count, $0.category.name.lowercased()) }
             .joined(separator: ", ")
     }
 
     var body: some View {
+        let counts = self.counts
+        let total = counts.reduce(0) { $0 + $1.count }
         if total > 0 {
             VStack(alignment: .leading, spacing: 9) {
                 GeometryReader { proxy in
@@ -76,7 +77,7 @@ struct WeekCompositionView: View {
                         ForEach(counts, id: \.category) { entry in
                             Capsule()
                                 .fill(entry.category.color)
-                                .frame(width: width(for: entry.count, in: proxy.size.width))
+                                .frame(width: Self.width(for: entry.count, of: total, segments: counts.count, in: proxy.size.width))
                         }
                     }
                 }
@@ -97,13 +98,13 @@ struct WeekCompositionView: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L10n.string("This week: %@", summary))
+            .accessibilityLabel(L10n.string("This week: %@", Self.summary(of: counts)))
         }
     }
 
-    private func width(for count: Int, in available: CGFloat) -> CGFloat {
+    private static func width(for count: Int, of total: Int, segments: Int, in available: CGFloat) -> CGFloat {
         guard total > 0, available > 0 else { return 0 }
-        let gaps = CGFloat(max(counts.count - 1, 0)) * 3
+        let gaps = CGFloat(max(segments - 1, 0)) * 3
         return max((available - gaps) * CGFloat(count) / CGFloat(total), 4)
     }
 }

@@ -34,7 +34,28 @@ enum DayScope: Hashable, Codable, Identifiable {
         }
     }
 
-    func covers(_ day: Weekday) -> Bool { days().contains(day) }
+    /// Answered without building the day set: the generator asks this for every rule, every
+    /// candidate and every day.
+    func covers(_ day: Weekday) -> Bool {
+        switch self {
+        case .day(let only): return only == day
+        case .weekdays: return !Self.weekendDays.contains(day)
+        case .weekend: return Self.weekendDays.contains(day)
+        case .everyDay: return true
+        case .selected(let days): return days.contains(day)
+        }
+    }
+
+    /// The same days in their simplest spelling, for comparing two rules: "Tuesday" picked
+    /// from the day list and Tuesday ticked alone in a custom set are one rule.
+    var normalized: DayScope {
+        let covered = days()
+        if covered.count == Weekday.allCases.count { return .everyDay }
+        if covered == DayScope.weekdays.days() { return .weekdays }
+        if covered == Self.weekendDays { return .weekend }
+        if covered.count == 1, let only = covered.first { return .day(only) }
+        return .selected(covered)
+    }
 
     var name: String {
         switch self {
@@ -263,7 +284,20 @@ extension RuleConstraint {
     /// Two rules that say the same thing, whatever they are titled.
     ///
     /// `PlanningRule` carries an id and a title, so equality on the rule cannot answer this.
-    func saysTheSameAs(_ other: RuleConstraint) -> Bool { self == other }
+    func saysTheSameAs(_ other: RuleConstraint) -> Bool { normalized == other.normalized }
+
+    /// The rule in one spelling per meaning, for comparison only; rules are stored as written.
+    /// "Never X" is X avoided every day, and a scope is its simplest name.
+    private var normalized: RuleConstraint {
+        switch self {
+        case .requiredOn(let scope, let matcher): return .requiredOn(day: scope.normalized, matcher: matcher)
+        case .excludedOn(let scope, let matcher): return .excludedOn(day: scope.normalized, matcher: matcher)
+        case .maximumPerWeek(let matcher, 0): return .excludedOn(day: .everyDay, matcher: matcher)
+        case .maximumPrepTime(let scope, let minutes): return .maximumPrepTime(day: scope.normalized, minutes: minutes)
+        case .dinnerMode(let scope, let mode): return .dinnerMode(day: scope.normalized, mode: mode)
+        default: return self
+        }
+    }
 
     /// Two rules that cannot both hold.
     ///
@@ -271,7 +305,9 @@ extension RuleConstraint {
     /// exhaustive -- the generator still reports what it could not satisfy -- but it covers
     /// the flat contradictions a household writes by accident.
     func contradicts(_ other: RuleConstraint) -> Bool {
-        switch (self, other) {
+        switch (normalized, other.normalized) {
+        // Also "never X" against "X on Tuesday": a ban of either form reads as X avoided
+        // every day here.
         case (.requiredOn(let scopeA, let matcherA), .excludedOn(let scopeB, let matcherB)),
              (.excludedOn(let scopeA, let matcherA), .requiredOn(let scopeB, let matcherB)):
             return matcherA == matcherB && !scopeA.days().isDisjoint(with: scopeB.days())
@@ -280,9 +316,13 @@ extension RuleConstraint {
              (.maximumPerWeek(let matcherB, let high), .minimumPerWeek(let matcherA, let low)):
             return matcherA == matcherB && low > high
 
-        // "Never X" against "X on Tuesday".
-        case (.maximumPerWeek(let matcherA, 0), .requiredOn(_, let matcherB)),
-             (.requiredOn(_, let matcherB), .maximumPerWeek(let matcherA, 0)):
+        // "Never X" against "X at least once a week" or "X every few weeks".
+        case (.excludedOn(.everyDay, let matcherA), .minimumPerWeek(let matcherB, let low)),
+             (.minimumPerWeek(let matcherB, let low), .excludedOn(.everyDay, let matcherA)):
+            return matcherA == matcherB && low >= 1
+
+        case (.excludedOn(.everyDay, let matcherA), .requiredEvery(_, let matcherB)),
+             (.requiredEvery(_, let matcherB), .excludedOn(.everyDay, let matcherA)):
             return matcherA == matcherB
 
         // Two different plans for the same evening.
@@ -436,7 +476,7 @@ extension PlanningRule {
     /// This pinned `.exactMeal` to whichever pizza happened to sort first, so every Saturday
     /// for the life of the install served the same dinner -- a shuffling app with one
     /// permanently fixed day. A tag matcher gives the generator the whole pizza shelf.
-    static func starterRules(meals: [Meal] = SampleMeals.all) -> [PlanningRule] {
+    static func starterRules() -> [PlanningRule] {
         [
             PlanningRule(title: L10n.string("Fish on Tuesday"), constraint: .requiredOn(day: .day(.tuesday), matcher: .tag(.fish))),
             PlanningRule(title: L10n.string("Fish on Thursday"), constraint: .requiredOn(day: .day(.thursday), matcher: .tag(.fish))),

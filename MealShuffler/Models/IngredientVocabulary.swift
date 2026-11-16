@@ -77,7 +77,8 @@ enum IngredientVocabulary {
 
         // Meat and poultry
         Entry(canonical: "kjøttdeig", english: "mince", forms: ["kjottdeig", "kjottdeigen", "mince", "mincemeat"],
-              needles: ["kjottdeig", "karbonadedeig", "mince", "minced"], category: .meat),
+              needles: ["kjottdeig", "karbonadedeig", "lammekjottdeig", "kyllingkjottdeig", "svinekjottdeig",
+                        "kalkunkjottdeig", "mince", "minced"], category: .meat),
         Entry(canonical: "svinekjøtt", english: "pork", forms: ["svin", "svinekjott", "svinekjottet", "pork", "flesk"],
               needles: ["svin", "bacon", "skinke", "polse", "ribbe", "flesk", "medister", "pork", "ham", "sausage",
                         "chorizo", "salami", "pepperoni", "pancetta", "prosciutto"], category: .meat),
@@ -145,12 +146,33 @@ enum IngredientVocabulary {
 
     /// Words a needle runs into that are not that food: an aubergine is not an egg, nutmeg is
     /// not a nut, and an oyster ("østers") is not cheese.
+    ///
+    /// A single word is excluded where it starts or ends an ingredient word ("kokosmelka").
+    /// One with a space is a phrase: "coconut milk" is taken out of the text before "milk" is
+    /// looked for, so "coconut milk and milk" still finds the milk.
     private static let falseFriends: [String: [String]] = [
-        "egg": ["eggplant"], "nut": ["nutmeg"], "nott": ["muskatnott"], "ost": ["osters"],
+        "egg": ["eggplant"], "nut": ["nutmeg", "coconut", "butternut", "donut", "doughnut"],
+        "nott": ["muskatnott", "kokosnott"], "ost": ["osters"],
         "lam": ["lampe"],
         // The bread and the sauce are not the beef; neither is a patty of something else.
         "hamburger": ["hamburgerbrod", "hamburgerbun", "hamburgerdressing"],
-        "karbonade": ["kyllingkarbonade", "kalkunkarbonade", "fiskekarbonade", "svinekarbonade", "vegetarkarbonade"]
+        "karbonade": ["kyllingkarbonade", "kalkunkarbonade", "fiskekarbonade", "svinekarbonade", "vegetarkarbonade"],
+        // Mince of another animal is not beef. The mince entry names these itself.
+        "kjottdeig": ["lammekjottdeig", "kyllingkjottdeig", "svinekjottdeig", "kalkunkjottdeig"],
+        // Plant milks and creams are not dairy, and peanut butter is not butter.
+        "melk": ["kokosmelk", "havremelk", "mandelmelk", "soyamelk", "rismelk"],
+        "milk": ["coconut milk", "oat milk", "almond milk", "soy milk", "soya milk", "rice milk",
+                 "coconutmilk", "oatmilk"],
+        "flote": ["kokosflote"],
+        "cream": ["coconut cream"],
+        "smor": ["peanottsmor"],
+        "butter": ["peanut butter", "butternut"],
+        // Garlic is not onion.
+        "lok": ["hvitlok"],
+        // A curry or tomato paste is not wheat pasta, and potato or almond flour is not wheat.
+        "pasta": ["karripasta", "currypasta", "tomatpasta", "chilipasta", "misopasta", "rekepasta"],
+        "mel": ["potetmel", "maismel", "mandelmel", "kokosmel", "rismel"],
+        "flour": ["potato flour", "corn flour", "cornflour", "almond flour", "coconut flour", "rice flour"]
     ]
 
     private static let byForm: [String: Entry] = {
@@ -234,7 +256,14 @@ enum IngredientVocabulary {
                 if folded.contains(needle) { return true }
                 continue
             }
-            for word in words where matches(word: word, needle: needle) { return true }
+            let phrases = falseFriends[needle]?.filter { $0.contains(" ") } ?? []
+            if phrases.isEmpty {
+                for word in words where matches(word: word, needle: needle) { return true }
+            } else {
+                var remaining = folded
+                for phrase in phrases { remaining = remaining.replacingOccurrences(of: phrase, with: " ") }
+                for word in TextFolding.words(remaining) where matches(word: word, needle: needle) { return true }
+            }
         }
         return false
     }

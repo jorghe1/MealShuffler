@@ -298,6 +298,132 @@ final class RuleSentenceParserTests: XCTestCase {
         let decoded = try JSONDecoder().decode(Meal.self, from: JSONSerialization.data(withJSONObject: json))
         XCTAssertEqual(decoded.tags, [.fish])
     }
+    // MARK: - Readings fixed after the audit
+
+    /// What cannot be eaten is a hard ban; what is not liked stays soft.
+    func testCannotEatIsARequiredBan() throws {
+        let emma = HouseholdMember(displayName: "Emma")
+        let pork = try XCTUnwrap(RuleSentenceParser.parse("Vi spiser ikke svinekjøtt", meals: meals).rule)
+        XCTAssertEqual(pork.constraint, .excludedOn(day: .everyDay, matcher: .ingredient("svinekjøtt")))
+        XCTAssertEqual(pork.strength, .required)
+        let gluten = try XCTUnwrap(RuleSentenceParser.parse("Emma tåler ikke gluten", meals: meals, members: [emma]).rule)
+        XCTAssertEqual(gluten.constraint, .excludedOn(day: .everyDay, matcher: .ingredient("gluten")))
+        XCTAssertEqual(gluten.strength, .required)
+        let mushrooms = try XCTUnwrap(RuleSentenceParser.parse("I can't eat mushrooms", meals: meals).rule)
+        XCTAssertEqual(mushrooms.constraint, .excludedOn(day: .everyDay, matcher: .ingredient("mushrooms")))
+        XCTAssertEqual(mushrooms.strength, .required)
+        XCTAssertEqual(try XCTUnwrap(RuleSentenceParser.parse("allergisk mot nøtter", meals: meals).rule).strength, .required)
+        XCTAssertEqual(try XCTUnwrap(RuleSentenceParser.parse("Emma hater sopp", meals: meals, members: [emma]).rule).strength, .preferred)
+    }
+
+    /// "And" after a ban adds to the ban, as "or" does; two whole rules still split.
+    func testAndExtendsABanInsteadOfRequiringTheNextFood() {
+        XCTAssertEqual(RuleSentenceParser.readAll("no pasta and pizza on weekdays", meals: meals).compactMap { $0.reading.rule?.constraint }, [
+            .excludedOn(day: .weekdays, matcher: .tag(.pasta)),
+            .excludedOn(day: .weekdays, matcher: .tag(.pizza))
+        ])
+        XCTAssertEqual(RuleSentenceParser.readAll("ingen fisk og kylling på mandag", meals: meals).compactMap { $0.reading.rule?.constraint }, [
+            .excludedOn(day: .day(.monday), matcher: .tag(.fish)),
+            .excludedOn(day: .day(.monday), matcher: .tag(.chicken))
+        ])
+        XCTAssertEqual(RuleSentenceParser.readAll("taco på fredag og fisk på tirsdag", meals: meals).compactMap { $0.reading.rule?.constraint }, [
+            .requiredOn(day: .day(.friday), matcher: .tag(.taco)),
+            .requiredOn(day: .day(.tuesday), matcher: .tag(.fish))
+        ])
+    }
+
+    func testOnlyWithACountIsALimit() {
+        XCTAssertEqual(constraint("pizza bare en gang i uka"), .maximumPerWeek(matcher: .tag(.pizza), count: 1))
+        XCTAssertEqual(constraint("only 2 chicken a week"), .maximumPerWeek(matcher: .tag(.chicken), count: 2))
+        XCTAssertEqual(constraint("always fish on friday"), .requiredOn(day: .day(.friday), matcher: .tag(.fish)))
+    }
+
+    /// "Fri" written apart after a food is "-fri"; after a dish it is still Friday.
+    func testFreeWrittenApartIsABan() {
+        XCTAssertEqual(constraint("gluten fri"), .excludedOn(day: .everyDay, matcher: .ingredient("gluten")))
+        XCTAssertEqual(constraint("fri for nøtter"), .excludedOn(day: .everyDay, matcher: .ingredient("nøtter")))
+        XCTAssertEqual(constraint("kjøtt fri mandag"), .requiredOn(day: .day(.monday), matcher: .tag(.vegetarian)))
+        XCTAssertEqual(constraint("taco fri"), .requiredOn(day: .day(.friday), matcher: .tag(.taco)))
+    }
+
+    /// Once a month is every four weeks; a monthly limit cannot be said, and is not read per week.
+    func testCountsPerMonthAreNotCountsPerWeek() {
+        XCTAssertEqual(constraint("pizza once a month"), .requiredEvery(weeks: 4, matcher: .tag(.pizza)))
+        XCTAssertEqual(constraint("taco en gang i måneden"), .requiredEvery(weeks: 4, matcher: .tag(.taco)))
+        let limit = RuleSentenceParser.read("pizza maks en gang i måneden", meals: meals)
+        guard case .incomplete = limit.outcome else {
+            return XCTFail("A monthly limit must not become a weekly one: \(limit.outcome)")
+        }
+        XCTAssertTrue(limit.ignored.contains { $0.contains("måneden") }, "\(limit.ignored)")
+    }
+
+    func testDecimalAndSingularHours() {
+        XCTAssertEqual(constraint("maks 1,5 timer på søndager"), .maximumPrepTime(day: .day(.sunday), minutes: 90))
+        XCTAssertEqual(constraint("max 1.5 hours on sundays"), .maximumPrepTime(day: .day(.sunday), minutes: 90))
+        XCTAssertEqual(constraint("under 1 time på hverdager"), .maximumPrepTime(day: .weekdays, minutes: 60))
+    }
+
+    /// There is no rule for every other day; it must not become every other week.
+    func testEveryOtherDayIsNotUnderstood() {
+        let english = RuleSentenceParser.read("fish every other day", meals: meals)
+        XCTAssertEqual(english.outcome, .notUnderstood)
+        XCTAssertTrue(english.ignored.contains("day"), "\(english.ignored)")
+        let norwegian = RuleSentenceParser.read("fisk annenhver dag", meals: meals)
+        XCTAssertEqual(norwegian.outcome, .notUnderstood)
+        XCTAssertTrue(norwegian.ignored.contains("dag"), "\(norwegian.ignored)")
+    }
+
+    func testDaysAndDinnersAreCountedPerWeek() {
+        XCTAssertEqual(constraint("fisk to dager i uka"), .minimumPerWeek(matcher: .tag(.fish), count: 2))
+        XCTAssertEqual(constraint("to fiskemiddager i uka"), .minimumPerWeek(matcher: .tag(.fish), count: 2))
+    }
+
+    /// A name in front of "liker ikke" is a person, even one close to a day's name.
+    func testANameBeforeADislikeIsNotADay() {
+        let frida = RuleSentenceParser.read("Frida liker ikke fisk", meals: meals)
+        XCTAssertEqual(frida.rule?.constraint, .maximumPerWeek(matcher: .tag(.fish), count: 0))
+        XCTAssertEqual(constraint("Fredga spiser vi fisk"), .requiredOn(day: .day(.friday), matcher: .tag(.fish)),
+                       "A misspelt day in front of another verb is still the day")
+    }
+
+    /// The weekly limit is kept, and the days it cannot use are shown as not used.
+    func testAWeeklyCountListsTheDaysItCannotUse() {
+        let reading = RuleSentenceParser.read("maks 1 pizza på hverdager", meals: meals)
+        XCTAssertEqual(reading.rule?.constraint, .maximumPerWeek(matcher: .tag(.pizza), count: 1))
+        XCTAssertTrue(reading.ignored.contains("hverdager"), "\(reading.ignored)")
+    }
+
+    func testNotTheSameDishMoreOftenThanEveryFewWeeks() {
+        XCTAssertEqual(constraint("ikke samme rett oftere enn hver 3. uke"), .noRepeatWithin(weeks: 3))
+    }
+
+    /// A dish name is read as the sentence is: a corrected typo and a split compound still
+    /// find the dish rather than a category or an ingredient inside it.
+    func testDishNamesAreReadTheWayTheSentenceIs() throws {
+        let bolognese = try XCTUnwrap(meals.first { $0.name == "Spaghetti bolognese" })
+        XCTAssertEqual(constraint("Spagetti bolognese på mandag"), .requiredOn(day: .day(.monday), matcher: .exactMeal(bolognese.id)))
+
+        let curry = Meal(name: "Linsecurry", subtitle: "", emoji: "🍛", prepMinutes: 30, tags: [.vegetarian], ingredients: [])
+        let form = Meal(name: "Kjøttdeigform med potetmos", subtitle: "", emoji: "🥘", prepMinutes: 50, tags: [.meat], ingredients: [])
+        XCTAssertEqual(
+            RuleSentenceParser.parse("Linsecurry på mandag", meals: [curry, form]).rule?.constraint,
+            .requiredOn(day: .day(.monday), matcher: .exactMeal(curry.id))
+        )
+        XCTAssertEqual(
+            RuleSentenceParser.parse("Kjøttdeigform med potetmos på søndag", meals: [curry, form]).rule?.constraint,
+            .requiredOn(day: .day(.sunday), matcher: .exactMeal(form.id))
+        )
+    }
+
+    /// The dish word of a compound belongs to the food it was glued to.
+    func testADishWordAfterAVocabularyFoodIsNotLeftOver() {
+        let reading = RuleSentenceParser.read("pølsegryte på mandag", meals: [])
+        guard case .requiredOn(.day(.monday), .ingredient)? = reading.rule?.constraint else {
+            return XCTFail("Expected sausages on Monday: \(String(describing: reading.rule?.constraint))")
+        }
+        XCTAssertTrue(reading.ignored.isEmpty, "\(reading.ignored)")
+    }
+
     func testBatchRetainsOverflowAndUnrecognizedText() {
         let input = Array(repeating: "Taco Friday", count: 12) + ["fish on Tuesday", "unfinished"]
         let readings = RuleSentenceParser.parseAll(input.joined(separator: "; "), meals: [])

@@ -295,7 +295,9 @@ final class FamilyFeatureTests: XCTestCase {
 
     // MARK: - Recovery packages
 
-    func testRecoveryKeepsTheNewestThree() throws {
+    /// Pruning keeps the newest packages by date. Exercised with three; the app keeps ten.
+    func testRecoveryPruningKeepsTheNewestPackages() throws {
+        XCTAssertEqual(DeviceBackupDocument.recoveryKept, 10)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("recovery-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -61,7 +61,7 @@ struct DinnerWidgetView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(accessibilityText(dinner))
                 Spacer(minLength: 0)
-                cookedControl(for: dinner, title: L10n.string("We cooked this"), fullWidth: true)
+                cookedControl(for: dinner, fullWidth: true)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         } else {
@@ -92,8 +92,8 @@ struct DinnerWidgetView: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(accessibilityText(dinner))
                     Spacer(minLength: 0)
-                    HStack(spacing: 6) {
-                        cookedControl(for: dinner, title: L10n.string("Cooked"), fullWidth: false)
+                    HStack(spacing: 10) {
+                        cookedControl(for: dinner, fullWidth: false)
                         swapLink(for: dinner)
                     }
                 }
@@ -174,8 +174,8 @@ struct DinnerWidgetView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(accessibilityText(dinner))
             Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 5) {
-                cookedControl(for: dinner, title: L10n.string("Cooked"), fullWidth: false)
+            VStack(alignment: .trailing, spacing: 10) {
+                cookedControl(for: dinner, fullWidth: false)
                 swapLink(for: dinner)
             }
         }
@@ -287,24 +287,25 @@ struct DinnerWidgetView: View {
         .accessibilityLabel(dinner.day.name + ", " + dinner.title)
     }
 
-    /// "We cooked this" on tonight's cooking day; a tick once it has been; nothing otherwise.
+    /// "We cooked this" on tonight's cooking day, the same words as in the app; "Cooked ✓"
+    /// once it has been, so the tick marks the state and not the button; nothing otherwise.
     @ViewBuilder
-    private func cookedControl(for dinner: Dinner, title: String, fullWidth: Bool) -> some View {
+    private func cookedControl(for dinner: Dinner, fullWidth: Bool) -> some View {
         if dinner.isCooking, entry.isTonight(dinner) {
             if entry.isCooked(dinner) {
                 Text(L10n.string("Cooked") + " ✓")
                     .font(.caption.bold())
                     .foregroundStyle(AppTheme.accent)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 8)
             } else if let mealID = dinner.mealID {
                 Button(intent: MarkDinnerCookedIntent(mealID: mealID, day: dinner.day, date: dinner.date)) {
-                    Text(verbatim: "✓ " + title)
+                    Text(verbatim: L10n.string("We cooked this"))
                         .font(.caption.bold())
                         .foregroundStyle(AppTheme.onAccent)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.7)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 8)
                         .frame(maxWidth: fullWidth ? CGFloat.infinity : nil)
                         .background(AppTheme.accent, in: Capsule())
                 }
@@ -322,7 +323,7 @@ struct DinnerWidgetView: View {
                     .foregroundStyle(AppTheme.accent)
                     .lineLimit(1)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 8)
                     .background(AppTheme.raised, in: Capsule())
             }
         }
@@ -365,8 +366,9 @@ struct DinnerWidgetView: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// ISO, as the app's week screen and the even/odd-week home patterns count it.
     private var weekNumber: Int {
-        Calendar.current.component(.weekOfYear, from: entry.date)
+        HomePattern.isoWeekNumber(of: entry.date)
     }
 
     /// "🛒 12 items left".

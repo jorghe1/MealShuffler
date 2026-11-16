@@ -108,16 +108,42 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(draft.ingredientLines, ["600 g Torskefilet", "4 dl Melk", "Salt og pepper"])
     }
 
-    func testLowConfidenceAsksForReview() async throws {
-        let lowered = String(data: serviceResponse, encoding: .utf8)!
-            .replacingOccurrences(of: "\"confidence\": \"high\"", with: "\"confidence\": \"low\"")
-        let session = URLSession.stubbed(returning: Data(lowered.utf8), status: 200)
+    /// `confidence` is never read, so a response without it must still be a recipe.
+    func testAResponseWithoutConfidenceStillDecodes() async throws {
+        let withoutConfidence = try XCTUnwrap(String(data: serviceResponse, encoding: .utf8))
+            .replacingOccurrences(of: "\"confidence\": \"high\",", with: "")
+        XCTAssertFalse(withoutConfidence.contains("confidence"), "precondition: the field is gone")
+        let session = URLSession.stubbed(returning: Data(withoutConfidence.utf8), status: 200)
         let extractor = RemoteRecipeExtractor(
             configuration: .init(baseURL: try XCTUnwrap(URL(string: "https://example.invalid"))),
             session: session
         )
         let draft = try await extractor.extract(from: try XCTUnwrap(URL(string: "https://a.no/b")))
+        XCTAssertEqual(draft.name, "Fiskegrateng")
         XCTAssertTrue(draft.needsReview)
+    }
+
+    /// The link is cleaned before it is sent, so the saved source has no click tracking.
+    func testALinkIsSavedWithoutClickTracking() async throws {
+        let session = URLSession.stubbed(returning: serviceResponse, status: 200)
+        let extractor = RemoteRecipeExtractor(
+            configuration: .init(baseURL: try XCTUnwrap(URL(string: "https://example.invalid"))),
+            session: session
+        )
+        let shared = try XCTUnwrap(URL(string: "https://matsted.no/fiskegrateng?fbclid=abc&utm_source=facebook"))
+        let draft = try await extractor.extract(from: shared)
+        XCTAssertEqual(draft.source, .web(try XCTUnwrap(URL(string: "https://matsted.no/fiskegrateng"))))
+    }
+
+    /// When the device could not read the source either, the service's own reason is the
+    /// one worth showing; a generic "nothing found" is not.
+    func testTheServicesReasonSurvivesAFailedFallback() {
+        let busy = RecipeImportError.service("busy")
+        let fallback = RecipeImportError.unreadableText
+        XCTAssertEqual(RecipeCapture.preferred(busy, over: fallback) as? RecipeImportError, busy)
+        XCTAssertEqual(RecipeCapture.preferred(URLError(.timedOut), over: fallback) as? RecipeImportError, fallback)
+        XCTAssertEqual(RecipeCapture.preferred(nil, over: fallback) as? RecipeImportError, fallback)
+        XCTAssertTrue(RecipeCapture.preferred(busy, over: CancellationError()) is CancellationError)
     }
 
     func testServiceErrorCodesReachTheUserAsLocalizedGuidance() async throws {
@@ -125,7 +151,10 @@ final class CaptureTests: XCTestCase {
             ("rate_limited", 429, "Online imports are busy or have reached the service limit. Try again later."),
             ("too_large", 413, "This source is too large. Try fewer photos or a shorter text."),
             ("unreadable_recipe", 422, "The recipe could not be read reliably. Check the source or use on-device recognition."),
-            ("invalid_recipe", 502, "The recipe could not be read reliably. Check the source or use on-device recognition.")
+            ("invalid_recipe", 502, "The recipe could not be read reliably. Check the source or use on-device recognition."),
+            ("page_unreachable", 502, "That page could not be opened. Check the link and try again."),
+            ("not_a_page", 415, "That link does not lead to a web page."),
+            ("page_too_large", 413, "That page is too large to read.")
         ]
         for item in cases {
             let body = try JSONSerialization.data(withJSONObject: ["code": item.code, "error": "Server diagnostic"])

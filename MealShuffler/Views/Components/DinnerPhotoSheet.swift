@@ -2,8 +2,9 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// "Take a picture of it?" -- offered once, right after a dish is marked cooked, while it is
-/// still on the table. The photo then replaces the drawing wherever the dish shows.
+/// "Take a picture of it?" -- offered once per dish (`AppStore.claimPhotoOffer(for:)`), right
+/// after it is marked cooked, while it is still on the table. The photo then replaces the
+/// drawing wherever the dish shows.
 ///
 /// Optional and easy to wave away: the library already looks finished with drawings, and a
 /// prompt that nags would get turned off.
@@ -14,10 +15,34 @@ struct DinnerPhotoSheet: View {
 
     @State private var showsCamera = false
     @State private var libraryItem: PhotosPickerItem?
-    @State private var isSaving = false
     @State private var failed = false
 
     var body: some View {
+        // Scrolls, because at the medium detent on a small phone, or at large text sizes, the
+        // buttons used to be cut off below the sheet's edge.
+        ScrollView {
+            content
+        }
+        .fullScreenCover(isPresented: $showsCamera) {
+            CameraPicker { data in
+                showsCamera = false
+                if let data { save(data) }
+            }
+            .ignoresSafeArea()
+        }
+        .onChange(of: libraryItem) { _, item in
+            guard let item else { return }
+            Task {
+                let data = try? await item.loadTransferable(type: Data.self)
+                await MainActor.run {
+                    libraryItem = nil
+                    if let data { save(data) } else { failed = true }
+                }
+            }
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: AppTheme.Space.l) {
             MealArtwork(meal: meal)
                 .frame(width: 96, height: 96)
@@ -57,34 +82,12 @@ struct DinnerPhotoSheet: View {
                         .contentShape(Rectangle())
                 }
             }
-            .disabled(isSaving)
         }
         .padding(AppTheme.Space.xl)
-        .overlay { if isSaving { ProgressView() } }
-        .fullScreenCover(isPresented: $showsCamera) {
-            CameraPicker { data in
-                showsCamera = false
-                if let data { save(data) }
-            }
-            .ignoresSafeArea()
-        }
-        .onChange(of: libraryItem) { _, item in
-            guard let item else { return }
-            Task {
-                let data = try? await item.loadTransferable(type: Data.self)
-                await MainActor.run {
-                    libraryItem = nil
-                    if let data { save(data) } else { failed = true }
-                }
-            }
-        }
     }
 
     private func save(_ data: Data) {
-        isSaving = true
-        let saved = store.savePhoto(data, for: meal)
-        isSaving = false
-        if saved {
+        if store.savePhoto(data, for: meal) {
             Haptics.success()
             dismiss()
         } else {

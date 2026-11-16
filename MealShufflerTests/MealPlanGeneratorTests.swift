@@ -8,7 +8,7 @@ final class MealPlanGeneratorTests: XCTestCase {
     private let generator = MealPlanGenerator(random: SeededRandomSource(seed: 20_260_906))
 
     func testStarterRulesAreRespected() throws {
-        let result = generator.generate(preferredMeals: meals, allMeals: meals, rules: PlanningRule.starterRules(meals: meals))
+        let result = generator.generate(preferredMeals: meals, allMeals: meals, rules: PlanningRule.starterRules())
         XCTAssertTrue(try meal(on: .tuesday, in: result.plan).tags.contains(.fish))
         XCTAssertTrue(try meal(on: .thursday, in: result.plan).tags.contains(.fish))
         XCTAssertTrue(try meal(on: .saturday, in: result.plan).tags.contains(.pizza))
@@ -27,7 +27,7 @@ final class MealPlanGeneratorTests: XCTestCase {
         let result = generator.generate(
             preferredMeals: meals,
             allMeals: meals,
-            rules: PlanningRule.starterRules(meals: meals),
+            rules: PlanningRule.starterRules(),
             existingPlan: existing
         )
         XCTAssertEqual(result.plan[.friday]?.mealID, taco.id)
@@ -104,6 +104,24 @@ final class MealPlanGeneratorTests: XCTestCase {
         let item = GroceryListBuilder.build(plan: plan, meals: [meal]).first
         XCTAssertEqual(item?.quantity, 500)
         XCTAssertEqual(item?.unit, "g")
+    }
+
+    /// A pinch stays a pinch on the list, and two of them add up.
+    func testKryddermalAddsUpWithoutBecomingMillilitres() throws {
+        func dish(_ name: String) -> Meal {
+            Meal(name: name, subtitle: "", emoji: "🍽️", prepMinutes: 10, tags: [],
+                 ingredients: [Ingredient(name: "Muskat", quantity: 1, unit: "krm", aisle: .pantry)], defaultServings: 4)
+        }
+        let first = dish("First"), second = dish("Second")
+        let plan = WeeklyPlan(meals: [
+            PlannedMeal(day: .monday, mealID: first.id, isLocked: false, servings: 4),
+            PlannedMeal(day: .tuesday, mealID: second.id, isLocked: false, servings: 4)
+        ])
+        let list = GroceryListBuilder.build(plan: plan, meals: [first, second])
+        let item = try XCTUnwrap(list.first { $0.name == "Muskat" })
+        XCTAssertEqual(list.filter { $0.name == "Muskat" }.count, 1)
+        XCTAssertEqual(item.quantity, 2)
+        XCTAssertEqual(item.unit, "krm")
     }
 
     private func meal(on day: Weekday, in plan: WeeklyPlan) throws -> Meal {

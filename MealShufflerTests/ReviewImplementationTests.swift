@@ -102,7 +102,7 @@ final class ReviewImplementationTests: XCTestCase {
         let format = bundle.localizedString(forKey: "We order takeaway %@.", value: nil, table: nil)
         let day = bundle.localizedString(forKey: "on Mondays", value: nil, table: nil)
         XCTAssertEqual(String(format: format, day), "Vi bestiller takeaway på mandager.")
-        XCTAssertEqual(bundle.localizedString(forKey: "%ld serving", value: nil, table: nil), "%ld porsjon")
+        XCTAssertEqual(bundle.localizedString(forKey: "%ld minute", value: nil, table: nil), "%ld minutt")
         XCTAssertEqual(bundle.localizedString(forKey: "unit.clove", value: nil, table: nil), "fedd")
     }
 

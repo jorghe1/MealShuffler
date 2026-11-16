@@ -39,6 +39,10 @@ struct MealPickerView: View {
     }
 
     var body: some View {
+        // Each worked out once per render: the results were filtered and sorted twice, and
+        // the rest of the week was gathered again for every row.
+        let results = self.results
+        let elsewhere = elsewhereThisWeek
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 12) {
@@ -47,10 +51,9 @@ struct MealPickerView: View {
                     ForEach(results) { meal in
                         Button {
                             if nextWeek { store.setNextWeekMeal(meal, on: day) } else { store.setMeal(meal, on: day) }
-                            Haptics.success()
                             dismiss()
                         } label: {
-                            MealRow(meal: meal, isFavorite: store.favoriteMealIDs.contains(meal.id), note: note(for: meal))
+                            MealRow(meal: meal, isFavorite: store.favoriteMealIDs.contains(meal.id), note: note(for: meal, elsewhere: elsewhere))
                                 .mealCard()
                         }
                         .buttonStyle(.plain)
@@ -85,8 +88,8 @@ struct MealPickerView: View {
         }
     }
 
-    private func note(for meal: Meal) -> String? {
-        elsewhereThisWeek[meal.id].map { L10n.string("Already on %@", $0.nameInSentence) }
+    private func note(for meal: Meal, elsewhere: [UUID: Weekday]) -> String? {
+        elsewhere[meal.id].map { L10n.string("Already on %@", $0.nameInSentence) }
     }
 
     private var emptyState: some View {

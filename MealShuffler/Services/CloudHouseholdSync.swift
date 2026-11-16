@@ -204,7 +204,13 @@ import SwiftUI
 
     private func imageNames(_ state: AppStateSnapshot) -> Set<String> {
         Set((state.customMeals + state.archivedWeeks.flatMap { $0.recipeSnapshots ?? [] } + state.feedbackEvents.compactMap(\.recipeSnapshot) + state.tools.freezer.map(\.recipe) + (state.plan.meals + (state.nextWeekPlan?.meals ?? []) + state.archivedWeeks.flatMap { $0.plan.meals }).compactMap { $0.freezerBatch?.recipe })
-            .flatMap { $0.sourceImageNames ?? [] })
+            // The household's own photo of a dish too. It is saved under the same
+            // `source-<digest>.jpg` name, so the checks below accept it; a photo name of any
+            // other shape is left behind rather than failing the whole sync.
+            .flatMap { meal -> [String] in
+                let photo = meal.photoName.map { [$0] } ?? []
+                return (meal.sourceImageNames ?? []) + photo.filter { RecipeLibraryStorage.isSourceImageName($0) }
+            })
     }
     private func downloadImages(_ state: AppStateSnapshot) async throws {
         for name in imageNames(state) {

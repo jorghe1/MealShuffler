@@ -14,29 +14,13 @@ struct YearSummaryView: View {
 
     var body: some View {
         let summary = self.summary
-        ScrollView {
-            VStack(spacing: AppTheme.Space.l) {
-                if summary.dinners == 0 {
-                    ContentUnavailableView(
-                        "No dinners recorded in \(String(year))",
-                        systemImage: "fork.knife",
-                        description: Text("Mark dinners as cooked and the year adds up here.")
-                    )
-                    .padding(.top, AppTheme.Space.xxl)
-                } else {
-                    YearPoster(summary: summary, household: store.household.name)
-                        .clipShape(RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous))
-                        .shadow(color: .black.opacity(0.12), radius: 16, y: 8)
-                        .accessibilityElement(children: .combine)
-                    if let picture {
-                        ShareLink(item: picture, preview: SharePreview(String(format: L10n.household("Our dinner year %@"), String(year)), image: picture)) {
-                            Label("Share the picture", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.primary)
-                    }
-                }
+        // The poster is drawn at its designed width and scaled down on screens narrower than
+        // that; at a fixed 340 points it was cut off on a 320-point screen.
+        GeometryReader { proxy in
+            ScrollView {
+                content(summary: summary, availableWidth: proxy.size.width - 2 * AppTheme.Space.screen)
+                    .padding(AppTheme.Space.screen)
             }
-            .padding(AppTheme.Space.screen)
         }
         .appBackground()
         .navigationTitle(L10n.string("Dinner year %@", String(year)))
@@ -53,6 +37,27 @@ struct YearSummaryView: View {
             }
         }
         .task(id: year) { render() }
+    }
+
+    private func content(summary: YearSummary, availableWidth: CGFloat) -> some View {
+        VStack(spacing: AppTheme.Space.l) {
+            if summary.dinners == 0 {
+                ContentUnavailableView(
+                    "No dinners recorded in \(String(year))",
+                    systemImage: "fork.knife",
+                    description: Text("Mark dinners as cooked and the year adds up here.")
+                )
+                .padding(.top, AppTheme.Space.xxl)
+            } else {
+                FittedYearPoster(summary: summary, household: store.household.name, availableWidth: availableWidth)
+                if let picture {
+                    ShareLink(item: picture, preview: SharePreview(String(format: L10n.household("Our dinner year %@"), String(year)), image: picture)) {
+                        Label("Share the picture", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.primary)
+                }
+            }
+        }
     }
 
     /// Years with anything cooked in them, and always this one.
@@ -73,8 +78,45 @@ struct YearSummaryView: View {
     }
 }
 
+/// The poster on screen: at its designed width where there is room, scaled down to the
+/// available width where there is not. The shared picture is rendered from `YearPoster`
+/// itself, so it keeps its designed size either way.
+private struct FittedYearPoster: View {
+    let summary: YearSummary
+    let household: String
+    let availableWidth: CGFloat
+    /// The poster's own height at its designed width, measured once it is laid out.
+    @State private var naturalHeight: CGFloat = 0
+
+    var body: some View {
+        let scale = min(1, max(availableWidth, 1) / YearPoster.width)
+        YearPoster(summary: summary, household: household)
+            // Its own height, whatever the frame below proposes.
+            .fixedSize(horizontal: false, vertical: true)
+            .clipShape(RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous))
+            .background(
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { naturalHeight = proxy.size.height }
+                        .onChange(of: proxy.size.height) { _, height in naturalHeight = height }
+                }
+            )
+            .shadow(color: .black.opacity(0.12), radius: 16, y: 8)
+            .scaleEffect(scale, anchor: .top)
+            .frame(
+                width: YearPoster.width * scale,
+                height: naturalHeight > 0 ? naturalHeight * scale : nil,
+                alignment: .top
+            )
+            .accessibilityElement(children: .combine)
+    }
+}
+
 /// The year as a card. Fixed colours, like the week poster: it leaves the app.
 struct YearPoster: View {
+    /// The designed width, which the shared picture is rendered at.
+    static let width: CGFloat = 340
+
     let summary: YearSummary
     let household: String
 
@@ -139,7 +181,7 @@ struct YearPoster: View {
                 .foregroundStyle(Self.muted)
         }
         .padding(24)
-        .frame(width: 340, alignment: .leading)
+        .frame(width: Self.width, alignment: .leading)
         .background(
             ZStack {
                 Self.paper

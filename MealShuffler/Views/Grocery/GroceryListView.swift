@@ -16,21 +16,27 @@ struct GroceryListView: View {
     @State private var showingStaples = false
     @State private var showingPeriod = false
     @State private var editingItem: ManualGroceryItem?
-    @State private var quickItem = ""
+    /// The quick-add field's text when "Details" opened the full form. The field keeps its own
+    /// text, so typing in it does not rebuild this whole screen.
+    @State private var detailsName = ""
+    /// Bumped when the full form saves, so the quick-add field clears.
+    @State private var quickAddCleared = 0
     @State private var showingBought = false
     @State private var showingStocked = false
-    @FocusState private var quickFocused: Bool
 
     @Environment(\.openURL) private var openURL
     @State private var pendingBringList: URL?
     @State private var pdfFile: SharedFile?
+    @State private var sharedText: SharedText?
 
+    /// The list and what is left of it. Read when an action runs; the body reads the list once
+    /// and passes it down, because building it (and the Bring! link and the text exports from
+    /// it) several times per render was most of the work on this screen.
     private var allItems: [GroceryItem] { store.groceryItems }
     private var remainingItems: [GroceryItem] { allItems.filter { !store.checkedGroceryIDs.contains($0.id) } }
 
-    private var shareText: String {
-        PlanTextExporter.groceryList(remainingItems, aisleOrder: store.aisleOrder)
-    }
+    /// Whether a Bring! link can be made at all. The link itself is built when it is used.
+    private var bringAvailable: Bool { RemoteRecipeExtractor.Configuration.fromBundle() != nil }
 
     private var plannedDinnerCount: Int {
         store.shoppingPlan.meals.filter { $0.kind == .meal && $0.mealID != nil }.count
@@ -39,26 +45,21 @@ struct GroceryListView: View {
     var body: some View {
         let items = allItems
         let remaining = items.filter { !store.checkedGroceryIDs.contains($0.id) }
+        // Where the swipe is explained until it has been used once: under the first aisle.
+        let hintAisle: GroceryAisle? = store.stockedItems.isEmpty
+            ? store.aisleOrder.first(where: { aisle in remaining.contains(where: { $0.aisle == aisle }) })
+            : nil
         List {
             Section {
                 progress(total: items.count, remaining: remaining.count)
-                HStack(spacing: AppTheme.Space.s) {
-                    Image(systemName: "plus.circle.fill").foregroundStyle(AppTheme.accent).font(.title3)
-                    TextField("Add an item…", text: $quickItem)
-                        .submitLabel(.done)
-                        .focused($quickFocused)
-                        .onSubmit(addQuickItem)
-                    if !quickItem.isEmpty {
-                        Button("Details") { showingAddItem = true }
-                            .font(.footnote.weight(.semibold))
-                            .buttonStyle(.borderless)
-                    }
+                QuickAddField(cleared: quickAddCleared) { name in
+                    detailsName = name
+                    showingAddItem = true
                 }
-                .frame(minHeight: AppTheme.tapTarget)
                 // On the list rather than three levels into a menu: for most Norwegian
                 // households Bring! is where the shopping actually happens.
-                if !remaining.isEmpty, let link = bringListLink {
-                    Button { pendingBringList = link } label: {
+                if !remaining.isEmpty, bringAvailable {
+                    Button { sendListToBring() } label: {
                         Label("Send the list to Bring!", systemImage: "cart.fill.badge.plus")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(AppTheme.accent)
@@ -87,8 +88,16 @@ struct GroceryListView: View {
             ForEach(store.aisleOrder) { aisle in
                 let aisleItems = remaining.filter { $0.aisle == aisle }
                 if !aisleItems.isEmpty {
-                    Section(aisle.name) {
+                    Section {
                         ForEach(aisleItems) { item in groceryRow(item) }
+                    } header: {
+                        Text(aisle.name)
+                    } footer: {
+                        // The footer of "Already at home" said this, but that section only
+                        // exists once something has been swiped there.
+                        if aisle == hintAisle {
+                            Text(L10n.household("Swipe an item to set it aside as already at home. Things you always have go in pantry staples, in the menu above."))
+                        }
                     }
                 }
             }
@@ -131,7 +140,7 @@ struct GroceryListView: View {
         .navigationTitle("Shopping list")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                exportMenu
+                exportMenu(hasItems: !items.isEmpty, hasRemaining: !remaining.isEmpty)
                 optionsMenu
             }
         }
@@ -155,15 +164,20 @@ struct GroceryListView: View {
             }
         }
         .sheet(isPresented: $showingAddItem) {
-            AddGroceryItemView(prefilledName: quickItem) { name, quantity, unit, aisle in
+            AddGroceryItemView(prefilledName: detailsName) { name, quantity, unit, aisle in
                 store.addGroceryItem(name: name, quantity: quantity, unit: unit, aisle: aisle)
-                quickItem = ""
+                quickAddCleared += 1
             }
             .presentationDetents([.medium, .large])
         }
-        .alert("Export", isPresented: Binding(get: { exportMessage != nil }, set: { if !$0 { exportMessage = nil } })) {
+        .sheet(item: $sharedText) { shared in
+            ActivityView(items: [shared.text]).presentationDetents([.medium, .large])
+        }
+        // Only for something that went wrong; success is the usual confirmation. The title
+        // "Export" said nothing the message did not.
+        .alert(Text(exportMessage ?? ""), isPresented: Binding(get: { exportMessage != nil }, set: { if !$0 { exportMessage = nil } })) {
             Button("OK", role: .cancel) {}
-        } message: { Text(exportMessage ?? "") }
+        }
         // Said once, plainly, before anything leaves the phone: this is the one export that
         // passes the list through a server.
         .confirmationDialog("Send the list to Bring!?", isPresented: Binding(
@@ -191,6 +205,8 @@ struct GroceryListView: View {
                 Spacer()
                 Button { showingPeriod = true } label: {
                     Text(periodLabel).font(.caption.weight(.semibold))
+                        .frame(minHeight: AppTheme.tapTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .accessibilityHint(L10n.string("Changes which days the list covers"))
@@ -215,15 +231,6 @@ struct GroceryListView: View {
         store.shoppingPlan.meals.contains { item in
             item.kind == .meal && (item.mealID.flatMap { store.meal(id: $0) }?.ingredients.isEmpty ?? true)
         }
-    }
-
-    private func addQuickItem() {
-        let name = quickItem.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        store.addGroceryItem(name: name, quantity: nil, unit: "", aisle: IngredientParser.inferAisle(from: name))
-        Haptics.check()
-        quickItem = ""
-        quickFocused = true
     }
 
     // MARK: - An item
@@ -310,26 +317,30 @@ struct GroceryListView: View {
         BringExport.exportableDinners(plan: store.shoppingPlan, meals: store.meals)
     }
 
-    private var bringListLink: URL? {
-        BringExport.listLink(items: remainingItems, title: WeekAnchor.label(forWeekStarting: store.shoppingStart))
+    /// Builds the Bring! link when the household asks for it: it encodes and compresses the
+    /// whole list, which was done twice on every render, keystrokes included.
+    private func sendListToBring() {
+        if let link = BringExport.listLink(items: remainingItems, title: WeekAnchor.label(forWeekStarting: store.shoppingStart)) {
+            pendingBringList = link
+        } else {
+            exportMessage = L10n.string("This list is too large for Bring! Use “Share remaining items” instead.")
+        }
     }
 
-    /// Where the list goes: its own button, apart from the settings that shape it.
-    private var exportMenu: some View {
+    /// Where the list goes: its own button, apart from the settings that shape it. The texts
+    /// to share are made when an item is chosen, not each time the menu's label is drawn.
+    private func exportMenu(hasItems: Bool, hasRemaining: Bool) -> some View {
         Menu {
             Section {
-                if let link = bringListLink {
-                    Button { pendingBringList = link } label: {
+                if hasRemaining, bringAvailable {
+                    Button { sendListToBring() } label: {
                         Label("Send the list to Bring!", systemImage: "cart.fill.badge.plus")
                     }
-                } else if !remainingItems.isEmpty, RemoteRecipeExtractor.Configuration.fromBundle() != nil {
-                    Button {
-                        exportMessage = L10n.string("This list is too large for Bring! Use “Share remaining items” instead.")
-                    } label: { Label("Send the list to Bring!", systemImage: "cart.fill.badge.plus") }
                 }
-                if !bringDinners.isEmpty {
+                let dinners = bringDinners
+                if !dinners.isEmpty {
                     Menu {
-                        ForEach(bringDinners) { dinner in
+                        ForEach(dinners) { dinner in
                             Link(dinner.meal.name, destination: dinner.link)
                         }
                     } label: {
@@ -340,21 +351,25 @@ struct GroceryListView: View {
                     Task { await exportToReminders() }
                 } label: { Label("Apple Reminders", systemImage: "checklist") }
                 .disabled(isExporting)
-                ShareLink(item: shareText) { Label("Share remaining items", systemImage: "square.and.arrow.up") }
-                ShareLink(item: PlanTextExporter.groceryList(allItems, aisleOrder: store.aisleOrder)) {
-                    Label("Share all items", systemImage: "list.bullet")
-                }
+                Button {
+                    sharedText = SharedText(text: PlanTextExporter.groceryList(remainingItems, aisleOrder: store.aisleOrder))
+                } label: { Label("Share remaining items", systemImage: "square.and.arrow.up") }
+                .disabled(!hasRemaining)
+                Button {
+                    sharedText = SharedText(text: PlanTextExporter.groceryList(allItems, aisleOrder: store.aisleOrder))
+                } label: { Label("Share all items", systemImage: "list.bullet") }
+                .disabled(!hasItems)
             }
             // Paper for the shop, aisle by aisle with tick boxes.
             Section {
                 Button {
                     PrintDocuments.print(listPDF(), jobName: L10n.string("Shopping list"))
                 } label: { Label("Print the list", systemImage: "printer") }
-                .disabled(remainingItems.isEmpty)
+                .disabled(!hasRemaining)
                 Button {
                     pdfFile = PrintDocuments.file(listPDF(), named: L10n.string("Shopping list")).map(SharedFile.init)
                 } label: { Label("Save or send as PDF", systemImage: "doc.richtext") }
-                .disabled(remainingItems.isEmpty)
+                .disabled(!hasRemaining)
             }
         } label: {
             if isExporting {
@@ -389,8 +404,57 @@ struct GroceryListView: View {
         defer { isExporting = false }
         do {
             let count = try await RemindersExportService().export(remainingItems, periodID: store.shoppingPeriodID)
-            exportMessage = L10n.string("Updated %ld items in the “Meal Shuffler” list in Reminders.", count)
+            store.confirmation = L10n.string("Updated %ld items in the “Meal Shuffler” list in Reminders.", count)
         } catch { exportMessage = error.localizedDescription }
+    }
+}
+
+/// Text for the share sheet, made when "Share" is chosen.
+private struct SharedText: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
+/// The add-an-item field at the top of the list.
+///
+/// Its text is its own state. When the text lived on the list, every keystroke rebuilt the
+/// whole list -- aisles, the Bring! link and both text exports with it.
+private struct QuickAddField: View {
+    @Environment(AppStore.self) private var store
+    /// Changes when the full form has saved what was typed here, so the field empties.
+    let cleared: Int
+    let openDetails: (String) -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: AppTheme.Space.s) {
+            Image(systemName: "plus.circle.fill").foregroundStyle(AppTheme.accent).font(.title3)
+            TextField("Add an item…", text: $text)
+                .submitLabel(.done)
+                .focused($focused)
+                .onSubmit(addItem)
+            if !text.isEmpty {
+                Button { openDetails(text) } label: {
+                    Text("Details")
+                        .font(.footnote.weight(.semibold))
+                        .frame(minWidth: AppTheme.tapTarget, minHeight: AppTheme.tapTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .frame(minHeight: AppTheme.tapTarget)
+        .onChange(of: cleared) { _, _ in text = "" }
+    }
+
+    private func addItem() {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        store.addGroceryItem(name: name, quantity: nil, unit: "", aisle: IngredientParser.inferAisle(from: name))
+        Haptics.check()
+        text = ""
+        focused = true
     }
 }
 
@@ -430,7 +494,7 @@ private struct AddGroceryItemView: View {
                             .textInputAutocapitalization(.never)
                     }
                     Text("Amount and unit are optional. Leave them out for things you just need some of.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(AppTheme.muted)
                 }
                 Section("Aisle") {
                     Picker("Aisle", selection: $aisle) {
@@ -438,6 +502,8 @@ private struct AddGroceryItemView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .appBackground()
             .navigationTitle(existing == nil ? L10n.string("Add an item") : L10n.string("Edit item"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -467,7 +533,10 @@ private struct ShoppingPeriodView: View {
                 DatePicker("Through", selection: $end, in: start...max(start, lastDate), displayedComponents: .date)
                 Text("Choose any dates across this week and next week. Each shopping period keeps its own progress.")
             }
+            .scrollContentBackground(.hidden)
+            .appBackground()
             .navigationTitle("Shopping period")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { store.setShoppingPeriod(from: start, through: max(start, end)); dismiss() } }

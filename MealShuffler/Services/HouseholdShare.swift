@@ -287,7 +287,9 @@ struct SharedRecipe: Codable, Equatable {
         servings = meal.defaultServings
         ingredients = meal.ingredients.map(SharedIngredient.init(ingredient:))
         instructions = meal.instructions
-        if case .web(let url) = meal.source { source = url } else { source = nil }
+        // Without click tracking: recipes saved before links were cleaned on the way in still
+        // carry it, and it would travel on to the other household.
+        if case .web(let url) = meal.source { source = RecipeURLIdentity.cleaned(url) } else { source = nil }
         image = meal.heroImageURL
         servingsConfirmed = meal.servingsConfirmed
         activeMinutes = meal.activeMinutes

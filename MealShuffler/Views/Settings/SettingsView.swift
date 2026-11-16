@@ -43,7 +43,8 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink { PrivacyView() } label: { Label("Privacy", systemImage: "hand.raised") }
-                Button("Show the introduction again") { showingResetConfirmation = true }
+                // It resets every member's tastes and the week plan, so it says so and looks it.
+                Button("Start over with the introduction…", role: .destructive) { showingResetConfirmation = true }
                 LabeledContent("Version", value: appVersion)
             } header: {
                 Text("About")
@@ -53,7 +54,7 @@ struct SettingsView: View {
         .appBackground()
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Start onboarding again?", isPresented: $showingResetConfirmation) {
+        .confirmationDialog("Start onboarding again?", isPresented: $showingResetConfirmation, titleVisibility: .visible) {
             Button("Start over", role: .destructive) { store.resetForPreview() }
             Button("Cancel", role: .cancel) {}
         } message: {

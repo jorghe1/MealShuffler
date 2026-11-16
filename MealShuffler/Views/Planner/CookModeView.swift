@@ -24,6 +24,9 @@ struct CookModeView: View {
     @State private var gathered: Set<String> = []
     @State private var didMarkCooked = false
     @State private var showGathered = false
+    /// When the step last changed. "We cooked this" takes the place of "Next step" on the
+    /// last step, so a quick double tap on "Next step" used to mark dinner cooked.
+    @State private var stepChangedAt = Date.distantPast
     /// The running timer on the lock screen and in the Dynamic Island.
     @State private var liveActivity: Activity<CookingTimerAttributes>?
 
@@ -36,14 +39,14 @@ struct CookModeView: View {
                 if hasSteps { progressBar }
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: AppTheme.Space.xl) {
                         ingredients
                         if scale != 1 { Text("Ingredient amounts are scaled. Quantities written inside the method remain as in the original recipe.").font(.caption).foregroundStyle(AppTheme.muted) }
                         if hasSteps { instructions } else { noSteps }
                         timerControls
                         Color.clear.frame(height: 20)
                     }
-                    .padding(20)
+                    .padding(AppTheme.Space.screen)
                 }
 
                 footer
@@ -64,7 +67,11 @@ struct CookModeView: View {
             endLeftoverLiveActivities()
             syncLiveActivity()
         }
-        .onChange(of: step) { _, _ in persist(); syncLiveActivity() }
+        .onChange(of: step) { _, _ in
+            stepChangedAt = .now
+            persist()
+            syncLiveActivity()
+        }
         .onChange(of: gathered) { _, _ in persist() }
         .onChange(of: timerEndsAt) { _, _ in persist(); syncLiveActivity() }
         // Ends the lock-screen timer when it runs out while this screen is open.
@@ -78,6 +85,7 @@ struct CookModeView: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             endLiveActivity()
+            endTimerLeftRunning()
         }
     }
 
@@ -142,22 +150,38 @@ struct CookModeView: View {
         }
     }
 
+    /// Closing cook mode ends the lock-screen timer, so the timer goes with it: its
+    /// notification used to ring later for a screen that was no longer there.
+    private func endTimerLeftRunning() {
+        guard let end = timerEndsAt, end > .now else { return }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [progressKey])
+        // Saved directly: a state change after the screen has gone may never reach `persist()`.
+        store.householdTools.cooking[progressKey] = CookingProgress(step: step, gathered: gathered, timerEndsAt: nil)
+    }
+
+    private func cancelTimer() {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [progressKey])
+        timerEndsAt = nil
+        timerWarning = nil
+    }
+
     private var progressKey: String { store.cookingKey(meal: meal, day: day, date: plannedDate) }
     private func persist() {
         store.householdTools.cooking[progressKey] = CookingProgress(step: step, gathered: gathered, timerEndsAt: timerEndsAt)
     }
     private var timerControls: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: AppTheme.Space.m) {
             Label("Cooking timer", systemImage: "timer").font(.headline)
             if let end = timerEndsAt {
                 TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                    if end > timeline.date { Text(end, style: .timer).font(.largeTitle.monospacedDigit()) }
-                    else { Label("Timer finished", systemImage: "bell.fill").font(.headline) }
-                }
-                Button("Cancel timer") {
-                    UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [progressKey])
-                    timerEndsAt = nil
-                    timerWarning = nil
+                    VStack(alignment: .leading, spacing: AppTheme.Space.m) {
+                        if end > timeline.date { Text(end, style: .timer).font(.largeTitle.monospacedDigit()) }
+                        else { Label("Timer finished", systemImage: "bell.fill").font(.headline) }
+                        // Once it has rung there is nothing left to cancel.
+                        Button { cancelTimer() } label: {
+                            if end > timeline.date { Text("Cancel timer") } else { Text("Done") }
+                        }
+                    }
                 }
             } else {
                 Stepper(L10n.string("%ld minutes", timerMinutes), value: $timerMinutes, in: 1...240)
@@ -191,7 +215,7 @@ struct CookModeView: View {
                 Label(timerWarning, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(AppTheme.warning)
             }
-        }.padding(18).frame(maxWidth: .infinity, alignment: .leading).mealCard()
+        }.padding(AppTheme.Space.l).frame(maxWidth: .infinity, alignment: .leading).mealCard()
     }
 
     private var progressBar: some View {
@@ -202,25 +226,32 @@ struct CookModeView: View {
                     .frame(height: 4)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 10)
+        .padding(.horizontal, AppTheme.Space.screen)
+        .padding(.top, AppTheme.Space.s)
         .accessibilityElement()
         .accessibilityLabel(L10n.string("Step %ld of %ld", step + 1, meal.instructions.count))
     }
 
     private var ingredients: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: AppTheme.Space.m) {
             HStack {
-                Text("Ingredients").font(.system(.title3, design: .rounded, weight: .bold))
+                Text("Ingredients").font(AppTheme.Typography.section)
                 Spacer()
                 Text(L10n.portions(servings))
                     .font(.caption.weight(.semibold)).foregroundStyle(AppTheme.accent)
             }
-            Toggle("Show gathered ingredients", isOn: $showGathered)
+            // Nothing to show until something has been gathered.
+            if !gathered.isEmpty {
+                Toggle("Show gathered ingredients", isOn: $showGathered)
+            }
             ForEach(meal.ingredients.filter { showGathered || !gathered.contains($0.id) }) { ingredient in
                 Button {
-                    if gathered.contains(ingredient.id) { gathered.remove(ingredient.id) }
-                    else { gathered.insert(ingredient.id) }
+                    // Animated, so a ticked ingredient visibly leaves rather than the list
+                    // jumping under the next tap.
+                    withAnimation(reduceMotion ? nil : .snappy) {
+                        if gathered.contains(ingredient.id) { gathered.remove(ingredient.id) }
+                        else { gathered.insert(ingredient.id) }
+                    }
                 } label: {
                     HStack(spacing: 11) {
                         Image(systemName: gathered.contains(ingredient.id) ? "checkmark.circle.fill" : "circle")
@@ -241,7 +272,7 @@ struct CookModeView: View {
                 .accessibilityAddTraits(gathered.contains(ingredient.id) ? [.isButton, .isSelected] : [.isButton])
             }
         }
-        .padding(18)
+        .padding(AppTheme.Space.l)
         .mealCard()
     }
 
@@ -249,7 +280,14 @@ struct CookModeView: View {
         VStack(alignment: .leading, spacing: 14) {
             DisclosureGroup("All steps") {
                 ForEach(Array(meal.instructions.enumerated()), id: \.offset) { index, text in
-                    Button { step = index } label: { Text("\(index + 1). \(text)").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
+                    // Read as the recipe, in ink: tinted, seven steps looked like seven links.
+                    Button { step = index } label: {
+                        Text("\(index + 1). \(text)")
+                            .foregroundStyle(AppTheme.ink)
+                            .frame(maxWidth: .infinity, minHeight: AppTheme.tapTarget, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             Text(L10n.string("Step %ld of %ld", step + 1, meal.instructions.count))
@@ -260,24 +298,24 @@ struct CookModeView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(20)
+        .padding(AppTheme.Space.l)
         .mealCard()
     }
 
     private var noSteps: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppTheme.Space.s) {
             Text("No steps saved for this meal")
                 .font(.headline).foregroundStyle(AppTheme.ink)
             Text("Add them when you next edit the recipe and they will show up here.")
                 .font(.subheadline).foregroundStyle(AppTheme.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(20)
+        .padding(AppTheme.Space.l)
         .mealCard()
     }
 
     private var footer: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: AppTheme.Space.m) {
             if hasSteps, step > 0 {
                 Button { withAnimation(reduceMotion ? nil : .snappy) { step -= 1 } } label: {
                     Label("Back", systemImage: "chevron.left")
@@ -291,7 +329,10 @@ struct CookModeView: View {
                 }
                 .buttonStyle(.primary)
             } else {
+                // The softer style, and deaf for a moment after the step changes: it appears
+                // where "Next step" was, under a thumb that may still be tapping.
                 Button {
+                    guard Date.now.timeIntervalSince(stepChangedAt) >= 0.5 else { return }
                     Haptics.success()
                     store.handleReminderAction(.cooked(mealID: meal.id, day: day, date: plannedDate))
                     didMarkCooked = true
@@ -299,13 +340,13 @@ struct CookModeView: View {
                 } label: {
                     Label("We cooked this", systemImage: "checkmark.seal")
                 }
-                .buttonStyle(.primary)
+                .buttonStyle(.secondaryFullWidth)
                 .disabled(didMarkCooked)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 12)
-        .padding(.top, 8)
+        .padding(.horizontal, AppTheme.Space.screen)
+        .padding(.bottom, AppTheme.Space.m)
+        .padding(.top, AppTheme.Space.s)
         .background(AppTheme.background)
     }
 }

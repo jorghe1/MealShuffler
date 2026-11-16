@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The store's `confirmation`, shown briefly at the top and then gone.
+/// The store's `confirmation`, shown briefly at the bottom and then gone.
 ///
 /// For things that went as asked. A problem still gets an alert through `actionNotice`; a
 /// confirmation that has to be dismissed is a confirmation too many.
@@ -17,11 +17,13 @@ struct ConfirmationToast: View {
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, AppTheme.Space.l)
                     .padding(.vertical, AppTheme.Space.m)
-                    .background(.regularMaterial, in: Capsule())
+                    // A rounded rectangle rather than a capsule: a long Norwegian message wraps
+                    // to two lines, and a two-line capsule is a fat pill.
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: AppTheme.controlRadius, style: .continuous))
                     .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
                     .padding(.horizontal, AppTheme.Space.screen)
-                    .padding(.top, AppTheme.Space.s)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .padding(.bottom, Self.bottomClearance)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     .onTapGesture { store.confirmation = nil }
                     .accessibilityIdentifier("confirmation.toast")
                     .task(id: text) {
@@ -34,4 +36,8 @@ struct ConfirmationToast: View {
         }
         .animation(reduceMotion ? nil : .snappy, value: store.confirmation)
     }
+
+    /// Above the tab bar (49) and the week's floating shuffle button (50, sitting 12 above
+    /// the tab bar), with a little air, measured from the bottom of the safe area.
+    private static let bottomClearance: CGFloat = 116
 }

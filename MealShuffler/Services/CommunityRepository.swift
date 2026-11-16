@@ -52,7 +52,7 @@ actor LocalCommunityRepository: CommunityRepository {
 
     func publish(meal: Meal, author: CommunityAuthor) async throws -> CommunityRecipe {
         let attribution: String?
-        if case .web(let url) = meal.source { attribution = url.absoluteString } else { attribution = nil }
+        if case .web(let url) = meal.source { attribution = RecipeURLIdentity.cleaned(url).absoluteString } else { attribution = nil }
         let recipe = CommunityRecipe(meal: meal, author: author, attribution: attribution)
         recipes.insert(recipe, at: 0)
         persist()

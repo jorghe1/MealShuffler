@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 struct RootView: View {
@@ -22,8 +23,18 @@ struct RootView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: store.hasCompletedOnboarding)
-        .disabled(store.isGenerating)
-        .overlay { if showingPlanningOverlay { ProgressView("Planning dinners…").padding(24).background(.regularMaterial).clipShape(RoundedRectangle(cornerRadius: 16)) } }
+        // Taps wait while the week is drawn, but nothing greys out: `.disabled` dimmed every
+        // control in the app for the moment each shuffle took. The shuffle button keeps its
+        // own `.disabled`.
+        .allowsHitTesting(!store.isGenerating)
+        .overlay {
+            if showingPlanningOverlay {
+                ProgressView("Planning dinners…")
+                    .padding(AppTheme.Space.xl)
+                    .background(.regularMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: AppTheme.controlRadius, style: .continuous))
+            }
+        }
         .task(id: store.isGenerating) {
             guard store.isGenerating else { showingPlanningOverlay = false; return }
             try? await Task.sleep(for: .milliseconds(600))
@@ -62,7 +73,14 @@ struct RootView: View {
         )) {
             Button("OK", role: .cancel) {}
         } message: { Text(store.inviteNotice ?? "") }
-        .overlay(alignment: .top) { ConfirmationToast() }
+        // At the bottom, above the tab bar: at the top it covered the navigation bar's buttons.
+        .overlay(alignment: .bottom) { ConfirmationToast() }
+        // Midnight passes with the app open -- the kitchen board is left on overnight -- and
+        // nothing else moves the week on or tells the widget that today changed.
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
+            store.rollOverIfNeeded()
+            store.refreshRemindersAndWidget()
+        }
     }
 }
 

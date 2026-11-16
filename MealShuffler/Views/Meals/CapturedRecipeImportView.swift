@@ -30,7 +30,7 @@ struct CapturedRecipeImportView: View {
                         .lineLimit(2).multilineTextAlignment(.center)
                 } else if let errorMessage {
                     Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 40)).foregroundStyle(AppTheme.warning)
+                        .font(.largeTitle).foregroundStyle(AppTheme.warning)
                     Text("Could not read that")
                         .font(.headline).foregroundStyle(AppTheme.ink)
                     Text(errorMessage)
@@ -38,7 +38,7 @@ struct CapturedRecipeImportView: View {
                         .multilineTextAlignment(.center)
                     Button("Try again") { attempt += 1 }
                         .buttonStyle(.primaryCompact)
-                        .padding(.top, 4)
+                        .padding(.top, AppTheme.Space.xs)
                 }
                 Spacer()
             }

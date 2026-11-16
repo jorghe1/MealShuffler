@@ -58,7 +58,11 @@ struct IngredientEditorView: View {
                     TextField("Recipe section", text: $section)
                     Picker("Aisle", selection: $aisle) { ForEach(GroceryAisle.allCases) { Text($0.name).tag($0) } }
                 }
-            }.navigationTitle("Edit ingredient")
+            }
+            .scrollContentBackground(.hidden)
+            .appBackground()
+            .navigationTitle("Edit ingredient")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

@@ -49,7 +49,10 @@ struct IncomingShareView: View {
                     Button(result == nil ? L10n.string("Not now") : L10n.string("Done")) { dismiss() }
                 }
             }
-            .safeAreaInset(edge: .bottom) { actions }
+            // Once recipes are added there is no button left, and an empty bar stayed behind.
+            .safeAreaInset(edge: .bottom) {
+                if hasAction { actions }
+            }
             .onAppear {
                 if case .rules(let shared) = share, rules.isEmpty {
                     rules = HouseRulesShare.sanitized(shared.rules, meals: store.meals)
@@ -73,9 +76,9 @@ struct IncomingShareView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AppTheme.Space.s) {
             Text(sender.isEmpty ? L10n.string("A friend sent you something") : L10n.string("From %@", sender))
-                .font(.system(.title2, design: .rounded, weight: .bold))
+                .font(AppTheme.Typography.title)
                 .foregroundStyle(AppTheme.ink)
             Text(explanation)
                 .font(.subheadline).foregroundStyle(AppTheme.muted)
@@ -122,7 +125,7 @@ struct IncomingShareView: View {
             ForEach(Array(shared.recipes.enumerated()), id: \.offset) { index, recipe in
                 let known = store.mealNamed(recipe.name) != nil
                 Toggle(isOn: included(index)) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: AppTheme.Space.m) {
                         MealThumbnail(emoji: recipe.emoji, imageURL: recipe.image, size: AppTheme.emojiTileCompact)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(recipe.name).font(.subheadline.weight(.semibold))
@@ -160,6 +163,13 @@ struct IncomingShareView: View {
         }
     }
 
+    /// Whether the bottom bar has a button: adding, or shuffling with rules just added.
+    private var hasAction: Bool {
+        if result == nil { return true }
+        if case .rules = share { return true }
+        return false
+    }
+
     @ViewBuilder private var actions: some View {
         VStack(spacing: 10) {
             if result == nil {
@@ -180,7 +190,7 @@ struct IncomingShareView: View {
                 .buttonStyle(.primary)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, AppTheme.Space.l).padding(.vertical, 10)
         .background(.bar)
     }
 

@@ -66,9 +66,27 @@ struct MealPlanGenerator {
         let activeRules = rules.filter { $0.isActive(inWeek: existingPlan.startDate) }
         let requiredRules = activeRules.filter { $0.strength == .required }
         let preferredRules = activeRules.filter { $0.strength == .preferred }
+        // A required minimum or recurrence is only checked once the week is complete, so the
+        // greedy pass leans towards the dinners that settle it, as it does for a preferred
+        // one. Left to the repair search alone, it was settled by whichever dinner the search
+        // tried first, whatever the household thinks of it.
+        let steeringRules = preferredRules + requiredRules.filter { rule in
+            switch rule.constraint.servingConstraint {
+            case .minimumPerWeek, .requiredEvery: return true
+            default: return false
+            }
+        }
+        let dueRecurrences = Set(activeRules.filter { isDue($0, allMeals: allMeals, taste: taste, context: matchContext) }.map(\.id))
+        // Built once per week: rebuilding them for every candidate on every day was most of
+        // what "share ingredients" cost.
+        let keysByMeal: [UUID: Set<String>] = taste.sharesIngredients
+            ? Dictionary((allMeals + preferredMeals).map { ($0.id, Self.ingredientKeys($0)) }, uniquingKeysWith: { first, _ in first })
+            : [:]
         var selected: [Weekday: Meal] = [:]
         var entries: [Weekday: PlannedMeal] = [:]
-        var conflicts: [PlanConflict] = []
+        // Leftover shortages found while the week is laid out. They say more than the general
+        // check at the end, which replaces them where the shortage is still there.
+        var leftoverNotes: [Weekday: (source: Weekday?, conflict: PlanConflict)] = [:]
 
         for item in existingPlan.meals where item.isLocked {
             entries[item.day] = item
@@ -104,7 +122,7 @@ struct MealPlanGenerator {
                     )
                     let availableExtras = (contexts[source] ?? DayPlanContext()).extraServings
                     if availableExtras < context.diners {
-                        conflicts.append(PlanConflict(
+                        leftoverNotes[day] = (source: source, conflict: PlanConflict(
                             message: L10n.string(
                                 "%ld extra servings are made on %@, but %ld people will eat leftovers on %@.",
                                 availableExtras,
@@ -117,7 +135,7 @@ struct MealPlanGenerator {
                     }
                 } else {
                     entries[day] = PlannedMeal(day: day, mealID: nil, isLocked: false, servings: context.diners, kind: .leftovers(sourceDay: context.leftoverSourceDay ?? day), portionScale: context.portionScale)
-                    conflicts.append(PlanConflict(
+                    leftoverNotes[day] = (source: nil, conflict: PlanConflict(
                         message: L10n.string("%@ is set to leftovers, but no earlier dinner can be used.", day.name),
                         suggestion: L10n.string("Choose an earlier day and make extra servings.")
                     ))
@@ -129,11 +147,8 @@ struct MealPlanGenerator {
 
             let currentMeal = avoidingMealOnDay[day].flatMap { id in allMeals.first(where: { $0.id == id }) }
             let intent = swapIntents[day]
-            let previousDayMeal: Meal? = {
-                guard let index = orderedDays.firstIndex(of: day), index > 0 else { return taste.previousWeekDinner }
-                return selected[orderedDays[index - 1]]
-            }()
-            let preferred = candidatePool(
+            // Each wider pool only when the narrower one is empty.
+            var pool = candidatePool(
                 for: day,
                 from: preferredMeals,
                 selected: selected,
@@ -143,49 +158,48 @@ struct MealPlanGenerator {
                 intent: intent,
                 currentMeal: currentMeal,
                 favoriteMealIDs: taste.favoriteMealIDs,
-                enforceWeeklyMaximums: true,
                 excludingUsed: true,
-                previousDayMeal: previousDayMeal,
                 taste: taste,
                 context: matchContext
             )
-            let fallback = candidatePool(
-                for: day,
-                from: allMeals,
-                selected: selected,
-                rules: requiredRules,
-                dayContext: context,
-                avoiding: avoidingMealOnDay[day],
-                intent: intent,
-                currentMeal: currentMeal,
-                favoriteMealIDs: taste.favoriteMealIDs,
-                enforceWeeklyMaximums: true,
-                excludingUsed: true,
-                previousDayMeal: previousDayMeal,
-                taste: taste,
-                context: matchContext
-            )
-            // Everything optional dropped: a small library or tight rules should degrade to
-            // a repeat rather than to an unplanned day.
-            let relaxed = candidates(
-                for: day,
-                from: allMeals,
-                selected: selected,
-                rules: requiredRules,
-                dayContext: context,
-                avoiding: nil,
-                enforceWeeklyMaximums: true,
-                previousDayMeal: previousDayMeal,
-                taste: taste,
-                context: matchContext
-            )
-            let pool = !preferred.isEmpty ? preferred : (!fallback.isEmpty ? fallback : relaxed)
+            if pool.isEmpty {
+                pool = candidatePool(
+                    for: day,
+                    from: allMeals,
+                    selected: selected,
+                    rules: requiredRules,
+                    dayContext: context,
+                    avoiding: avoidingMealOnDay[day],
+                    intent: intent,
+                    currentMeal: currentMeal,
+                    favoriteMealIDs: taste.favoriteMealIDs,
+                    excludingUsed: true,
+                    taste: taste,
+                    context: matchContext
+                )
+            }
+            if pool.isEmpty {
+                // Everything optional dropped: a small library or tight rules should degrade
+                // to a repeat rather than to an unplanned day.
+                pool = candidates(
+                    for: day,
+                    from: allMeals,
+                    selected: selected,
+                    rules: requiredRules,
+                    dayContext: context,
+                    avoiding: nil,
+                    taste: taste,
+                    context: matchContext
+                )
+            }
 
             if let meal = chooseMeal(
                 from: pool,
                 day: day,
                 selected: selected,
-                preferredRules: preferredRules,
+                steeringRules: steeringRules,
+                dueRecurrences: dueRecurrences,
+                keysByMeal: keysByMeal,
                 taste: taste,
                 intent: intent,
                 matchContext: matchContext
@@ -203,14 +217,22 @@ struct MealPlanGenerator {
 
         for day in orderedDays where entries[day]?.isLocked != true { entries[day]?.portionScale = contexts[day]?.portionScale }
         var plan = WeeklyPlan(startDate: existingPlan.startDate, meals: orderedDays.compactMap { entries[$0] })
-        let initialIssues = validate(plan: plan, allMeals: allMeals, rules: requiredRules,
-                                     contexts: contexts, taste: taste, context: matchContext)
-        if !initialIssues.isEmpty {
-            plan = searchPlan(allMeals: allMeals, rules: requiredRules, contexts: contexts, taste: taste,
-                              existingPlan: existingPlan, fallback: plan, context: matchContext).anchored(to: existingPlan.startDate)
+        // The search only helps where another dinner could help. A leftovers shortage, a
+        // freezer batch or a locked dinner that breaks a rule is the same with every choice,
+        // and searching for a way round it spent the whole budget to return this plan.
+        let initial = check(plan: plan, allMeals: allMeals, rules: requiredRules,
+                            contexts: contexts, taste: taste, context: matchContext)
+        if initial.repairable {
+            plan = searchPlan(preferredMeals: preferredMeals, allMeals: allMeals, rules: requiredRules, contexts: contexts, taste: taste,
+                              existingPlan: existingPlan, avoiding: avoidingMealOnDay, fallback: plan,
+                              context: matchContext).anchored(to: existingPlan.startDate)
+        } else if !initial.conflicts.isEmpty {
+            // The search would have drawn one number per meal before failing. Drawn anyway, so
+            // a seeded source hands the next week the same numbers it always did.
+            for _ in allMeals { _ = random.nextUniform() }
         }
         plan = resolvingLeftovers(in: plan, contexts: contexts, allMeals: allMeals, rules: requiredRules, matchContext: matchContext)
-        conflicts = validate(
+        var conflicts = validate(
             plan: plan,
             allMeals: allMeals,
             rules: requiredRules,
@@ -218,6 +240,13 @@ struct MealPlanGenerator {
             taste: taste,
             context: matchContext
         )
+        for (day, note) in leftoverNotes {
+            guard let item = plan[day], case .leftovers(let source) = item.kind else { continue }
+            let stillApplies = note.source.map { $0 == source && item.mealID != nil } ?? (item.mealID == nil)
+            let general = L10n.string("Not enough leftovers for %@.", day.nameInSentence)
+            guard stillApplies, let index = conflicts.firstIndex(where: { $0.ruleID == nil && $0.message == general }) else { continue }
+            conflicts[index] = note.conflict
+        }
 
         // Not a rule violation: the plan is valid, it just had to reach past the meals this
         // household has expressed an opinion about. Marked informational so it stops being
@@ -241,8 +270,8 @@ struct MealPlanGenerator {
 
     /// A bounded search repairs interacting rules without relaxing any required predicate.
     /// A partial safe plan is preferable to silently selecting a forbidden dinner.
-    private func searchPlan(allMeals: [Meal], rules: [PlanningRule], contexts: [Weekday: DayPlanContext],
-                            taste: TasteProfile, existingPlan: WeeklyPlan, fallback: WeeklyPlan,
+    private func searchPlan(preferredMeals: [Meal], allMeals: [Meal], rules: [PlanningRule], contexts: [Weekday: DayPlanContext],
+                            taste: TasteProfile, existingPlan: WeeklyPlan, avoiding: [Weekday: UUID], fallback: WeeklyPlan,
                             context: MealMatcher.MatchContext) -> WeeklyPlan {
         var entries = Dictionary(uniqueKeysWithValues: existingPlan.meals.filter(\.isLocked).map { ($0.day, $0) })
         for day in orderedDays where entries[day] == nil && (contexts[day]?.mode ?? .cook) != .cook {
@@ -260,6 +289,7 @@ struct MealPlanGenerator {
             return (matcher, count)
         } + overdueMinimums(rules: rules, taste: taste, context: context, allMeals: allMeals)
         let priorities = Dictionary(uniqueKeysWithValues: allMeals.map { ($0.id, random.nextUniform()) })
+        let preferredIDs = Set(preferredMeals.map(\.id))
         func visit(_ remaining: [Weekday]) -> Bool {
             attempts += 1
             guard !Task.isCancelled, attempts <= 20_000, evaluations <= 250_000 else { return false }
@@ -272,15 +302,23 @@ struct MealPlanGenerator {
                 if valid { entries = Dictionary(uniqueKeysWithValues: candidate.meals.map { ($0.day, $0) }) }
                 return valid
             }
+            let usedIDs = Set(selected.values.map(\.id))
+            // The household's own shelf first, as in the greedy pass: a dinner outside it, or
+            // one already on the week, is tried only when nothing else satisfies the rules.
+            let rank: (Meal) -> Int = { meal in
+                if usedIDs.contains(meal.id) { return 2 }
+                return preferredIDs.contains(meal.id) ? 0 : 1
+            }
             let options = remaining.map { day -> (Weekday, [Meal]) in
                 evaluations += allMeals.count
+                // A swap never hands back the dinner that was just swapped away.
                 let pool = candidates(for: day, from: allMeals, selected: selected, rules: rules,
-                    dayContext: contexts[day] ?? DayPlanContext(), avoiding: nil, enforceWeeklyMaximums: true,
-                    previousDayMeal: nil, taste: taste, context: context)
+                    dayContext: contexts[day] ?? DayPlanContext(), avoiding: avoiding[day],
+                    taste: taste, context: context)
                 return (day, pool.sorted { left, right in
-                    let leftUsed = selected.values.contains { $0.id == left.id }
-                    let rightUsed = selected.values.contains { $0.id == right.id }
-                    if leftUsed != rightUsed { return !leftUsed }
+                    let leftRank = rank(left)
+                    let rightRank = rank(right)
+                    if leftRank != rightRank { return leftRank < rightRank }
                     return priorities[left.id, default: 0] < priorities[right.id, default: 0]
                 })
             }
@@ -359,9 +397,7 @@ struct MealPlanGenerator {
         intent: MealSwapIntent?,
         currentMeal: Meal?,
         favoriteMealIDs: Set<UUID>,
-        enforceWeeklyMaximums: Bool,
         excludingUsed: Bool = false,
-        previousDayMeal: Meal?,
         taste: TasteProfile,
         context: MealMatcher.MatchContext
     ) -> [Meal] {
@@ -372,9 +408,7 @@ struct MealPlanGenerator {
             rules: rules,
             dayContext: dayContext,
             avoiding: avoiding,
-            enforceWeeklyMaximums: enforceWeeklyMaximums,
             excludingUsed: excludingUsed,
-            previousDayMeal: previousDayMeal,
             taste: taste,
             context: context
         )
@@ -401,13 +435,11 @@ struct MealPlanGenerator {
         rules: [PlanningRule],
         dayContext: DayPlanContext,
         avoiding: UUID?,
-        enforceWeeklyMaximums: Bool,
         /// Serving the same dinner twice in one week is a constraint, not a preference.
         /// Expressing it as a score bonus made it merely improbable -- roughly one week in
         /// thirteen still repeated. The relaxed pool leaves it off, so a small library or
         /// tight rules degrade to a repeat rather than to no plan at all.
         excludingUsed: Bool = false,
-        previousDayMeal: Meal?,
         taste: TasteProfile,
         context: MealMatcher.MatchContext
     ) -> [Meal] {
@@ -421,13 +453,15 @@ struct MealPlanGenerator {
             if repeatsTooSoon(meal: meal, rules: rules, taste: taste) { return false }
             if rules.contains(where: { if case .noRepeatWithin = $0.constraint { return true }; return false }),
                selected.values.contains(where: { $0.id == meal.id }) { return false }
+            // Both neighbours, so a dinner placed out of order cannot sit next to its twin;
+            // the day before the first is last week's last dinner.
             if let index = orderedDays.firstIndex(of: day) {
                 for neighbor in [index - 1, index + 1] where orderedDays.indices.contains(neighbor) {
                     if follows(selected[orderedDays[neighbor]], meal: meal, rules: rules, context: context) { return false }
                 }
             }
             if day == orderedDays.first, follows(taste.previousWeekDinner, meal: meal, rules: rules, context: context) { return false }
-            return !follows(previousDayMeal, meal: meal, rules: rules, context: context)
+            return true
         }
     }
 
@@ -508,7 +542,9 @@ struct MealPlanGenerator {
         from meals: [Meal],
         day: Weekday,
         selected: [Weekday: Meal],
-        preferredRules: [PlanningRule],
+        steeringRules: [PlanningRule],
+        dueRecurrences: Set<UUID>,
+        keysByMeal: [UUID: Set<String>],
         taste: TasteProfile,
         intent: MealSwapIntent?,
         matchContext: MealMatcher.MatchContext
@@ -520,6 +556,11 @@ struct MealPlanGenerator {
             guard let index = orderedDays.firstIndex(of: day), index > 0 else { return taste.previousWeekDinner }
             return selected[orderedDays[index - 1]]
         }()
+        let keys: (Meal) -> Set<String> = { meal in keysByMeal[meal.id] ?? Self.ingredientKeys(meal) }
+        var selectedKeys = Set<String>()
+        if taste.sharesIngredients {
+            for meal in selected.values { selectedKeys.formUnion(keys(meal)) }
+        }
 
         let scored = meals.map { meal -> (meal: Meal, score: Double) in
             var score = 0.0
@@ -535,16 +576,23 @@ struct MealPlanGenerator {
             score += Double(preferredRuleScore(
                 meal: meal,
                 day: day,
-                rules: preferredRules,
+                rules: steeringRules,
                 selected: selected,
                 previousDayMeal: previousMeal,
                 taste: taste,
+                dueRecurrences: dueRecurrences,
                 context: matchContext
             ))
             if intent == .quicker { score += Double(max(0, 90 - meal.prepMinutes)) }
             if intent == .cheaper { score += Double(max(0, 220 - meal.planningCost)) }
             if taste.sharesIngredients {
-                score += Double(min(Self.sharedIngredientCount(meal, with: selected.values), 3)) * Self.sharedIngredientBonus
+                // The same count as `sharedIngredientCount`, without rebuilding the week's keys
+                // for every candidate. A dinner already on the week is compared with the others.
+                let others = usedIDs.contains(meal.id)
+                    ? Set(selected.values.filter { $0.id != meal.id }.flatMap { keys($0) })
+                    : selectedKeys
+                let shared = others.isEmpty ? 0 : keys(meal).intersection(others).count
+                score += Double(min(shared, 3)) * Self.sharedIngredientBonus
             }
             return (meal, score)
         }
@@ -601,6 +649,7 @@ struct MealPlanGenerator {
         selected: [Weekday: Meal],
         previousDayMeal: Meal?,
         taste: TasteProfile,
+        dueRecurrences: Set<UUID>,
         context: MealMatcher.MatchContext
     ) -> Int {
         var score = 0
@@ -611,7 +660,8 @@ struct MealPlanGenerator {
             case .excludedOn(let scope, let matcher) where scope.covers(day):
                 score += matcher.matches(meal, context: context) ? -90 : 0
             case .maximumPrepTime(let scope, let minutes) where scope.covers(day):
-                score += meal.prepMinutes <= minutes ? 50 : -50
+                // An unknown time never counts as fitting, here or anywhere else.
+                score += meal.prepMinutes > 0 && meal.prepMinutes <= minutes ? 50 : -50
             case .minimumPerWeek(let matcher, let minimum):
                 let current = selected.values.filter { matcher.matches($0, context: context) }.count
                 score += matcher.matches(meal, context: context) && current < minimum ? 35 : 0
@@ -623,8 +673,10 @@ struct MealPlanGenerator {
                     score -= 80
                 }
             case .requiredEvery(_, let matcher):
-                // Required recurrence is checked for the whole week; here it is
-                // only a nudge towards the meals that would settle it.
+                // Only while it is due and this week has not settled it yet. A permanent boost
+                // made every week lean towards it, overdue or not.
+                guard dueRecurrences.contains(rule.id),
+                      !selected.values.contains(where: { matcher.matches($0, context: context) }) else { continue }
                 score += matcher.matches(meal, context: context) ? 30 : 0
             case .notOnConsecutiveDays(let matcher):
                 if let previousDayMeal,
@@ -637,6 +689,15 @@ struct MealPlanGenerator {
             }
         }
         return score
+    }
+
+    /// Whether a "bring it back every N weeks" rule is due: nothing it matches has been
+    /// planned inside its window.
+    private func isDue(_ rule: PlanningRule, allMeals: [Meal], taste: TasteProfile, context: MealMatcher.MatchContext) -> Bool {
+        guard case .requiredEvery(let weeks, let matcher) = rule.constraint.servingConstraint else { return false }
+        return !allMeals.contains { meal in
+            (taste.weeksSinceLastPlanned[meal.id] ?? Int.max) < weeks && matcher.matches(meal, context: context)
+        }
     }
 
     /// Meals a `requiredEvery` rule says are overdue, folded in as a minimum of one.
@@ -658,6 +719,38 @@ struct MealPlanGenerator {
         }
     }
 
+    /// The one required rule that leaves `day` without a single possible dinner, when exactly
+    /// one does. "No plan was found" on its own sends the household looking through every rule.
+    private func soleBlocker(
+        on day: Weekday,
+        allMeals: [Meal],
+        rules: [PlanningRule],
+        timeLimit: Int?,
+        startDate: Date,
+        context: MealMatcher.MatchContext
+    ) -> PlanningRule? {
+        let dayRules = rules.filter { rule in
+            guard rule.strength == .required, rule.isActive(inWeek: startDate) else { return false }
+            switch rule.constraint.servingConstraint {
+            case .requiredOn(let scope, _), .excludedOn(let scope, _), .maximumPrepTime(let scope, _):
+                return scope.covers(day)
+            default:
+                return false
+            }
+        }
+        guard !dayRules.isEmpty, !allMeals.isEmpty else { return nil }
+        func possible(_ meal: Meal, under rules: [PlanningRule]) -> Bool {
+            if let timeLimit, meal.prepMinutes <= 0 || meal.prepMinutes > timeLimit { return false }
+            return allows(meal: meal, on: day, rules: rules, context: context)
+        }
+        guard !allMeals.contains(where: { possible($0, under: dayRules) }) else { return nil }
+        let blockers = dayRules.filter { rule in
+            let others = dayRules.filter { $0.id != rule.id }
+            return allMeals.contains { possible($0, under: others) }
+        }
+        return blockers.count == 1 ? blockers[0] : nil
+    }
+
     func validate(
         plan: WeeklyPlan,
         allMeals: [Meal],
@@ -666,6 +759,22 @@ struct MealPlanGenerator {
         taste: TasteProfile,
         context: MealMatcher.MatchContext
     ) -> [PlanConflict] {
+        check(plan: plan, allMeals: allMeals, rules: rules, contexts: contexts, taste: taste, context: context).conflicts
+    }
+
+    /// The plan's conflicts, and whether choosing other dinners could resolve any of them.
+    ///
+    /// `repairable` errs on the side of yes: it is false only for conflicts that every choice
+    /// of dinner leaves exactly as they are.
+    // swiftlint:disable:next function_body_length cyclomatic_complexity
+    private func check(
+        plan: WeeklyPlan,
+        allMeals: [Meal],
+        rules: [PlanningRule],
+        contexts: [Weekday: DayPlanContext],
+        taste: TasteProfile,
+        context: MealMatcher.MatchContext
+    ) -> (conflicts: [PlanConflict], repairable: Bool) {
         let servedByDay: [Weekday: Meal] = Dictionary(uniqueKeysWithValues: plan.meals.compactMap { item in
             guard let id = item.mealID else { return nil }
             return (item.freezerBatch?.recipe ?? allMeals.first(where: { $0.id == id })).map { (item.day, $0) }
@@ -675,9 +784,24 @@ struct MealPlanGenerator {
             return allMeals.first(where: { $0.id == mealID }).map { (item.day, $0) }
         })
         var conflicts: [PlanConflict] = []
+        var repairable = false
+        /// The days the repair search may change: unlocked days the household is cooking on.
+        let freeDays = Set(orderedDays.filter { plan[$0]?.isLocked != true && (contexts[$0]?.mode ?? .cook) == .cook })
+        let anyFreeDay = !freeDays.isEmpty
 
         for day in orderedDays where plan[day] == nil || (plan[day]?.kind == .meal && byDay[day] == nil) {
-            conflicts.append(PlanConflict(message: L10n.string("No plan was found for %@.", day.nameInSentence)))
+            if freeDays.contains(day) { repairable = true }
+            if let blocker = soleBlocker(on: day, allMeals: allMeals, rules: rules, timeLimit: contexts[day]?.maximumPrepMinutes,
+                                         startDate: plan.startDate, context: context) {
+                conflicts.append(PlanConflict(
+                    ruleID: blocker.id,
+                    message: L10n.string("No plan was found for %@: no dinner fits “%@”.", day.nameInSentence,
+                                         blocker.summary(meals: allMeals, context: context)),
+                    suggestion: L10n.string("Add a suitable meal or make the rule preferred.")
+                ))
+            } else {
+                conflicts.append(PlanConflict(message: L10n.string("No plan was found for %@.", day.nameInSentence)))
+            }
         }
 
         /// Days a scope covers that the household is cooking on.
@@ -692,98 +816,136 @@ struct MealPlanGenerator {
         }
 
         for rule in rules where rule.isActive(inWeek: plan.startDate) && rule.strength == .required {
-            let ruleDescription = rule.summary(meals: allMeals, context: context)
+            // Built only for a conflict that is actually reported: the search validates
+            // thousands of candidate weeks, nearly all of them clean.
+            let describe: () -> String = { rule.summary(meals: allMeals, context: context) }
             switch rule.constraint.servingConstraint {
             case .requiredOn(let scope, let matcher):
                 for day in cookingDays(in: scope)
                 where byDay[day].map({ matcher.matches($0, context: context.forDay(day)) }) != true {
+                    if freeDays.contains(day) { repairable = true }
                     conflicts.append(PlanConflict(
                         ruleID: rule.id,
-                        message: L10n.string("“%@” cannot be satisfied on %@.", ruleDescription, day.nameInSentence),
+                        message: L10n.string("“%@” cannot be satisfied on %@.", describe(), day.nameInSentence),
                         suggestion: L10n.string("Add a suitable meal or make the rule preferred.")
                     ))
                 }
             case .excludedOn(let scope, let matcher):
                 for day in orderedDays where scope.covers(day)
                     && servedByDay[day].map({ matcher.matches($0, context: context.forDay(day)) }) == true {
+                    // Leftovers carry whatever their source day cooks.
+                    let fromLeftovers: Bool = {
+                        guard let item = plan[day], item.freezerBatch == nil, case .leftovers = item.kind else { return false }
+                        return true
+                    }()
+                    if freeDays.contains(day) || (fromLeftovers && anyFreeDay) { repairable = true }
                     conflicts.append(PlanConflict(
                         ruleID: rule.id,
-                        message: L10n.string("“%@” is broken on %@.", ruleDescription, day.nameInSentence),
+                        message: L10n.string("“%@” is broken on %@.", describe(), day.nameInSentence),
                         suggestion: L10n.string("Unlock the day or make the rule preferred.")
                     ))
                 }
             case .maximumPerWeek(let matcher, let count):
                 let actual = byDay.values.filter { matcher.matches($0, context: context) }.count
                 if actual > count {
+                    if anyFreeDay { repairable = true }
                     conflicts.append(PlanConflict(
                         ruleID: rule.id,
-                        message: L10n.string("“%@” allows %ld, but the plan needs %ld.", ruleDescription, count, actual),
+                        message: L10n.string("“%@” allows %ld, but the plan needs %ld.", describe(), count, actual),
                         suggestion: L10n.string("Raise the limit or replace a locked dinner.")
                     ))
                 }
             case .minimumPerWeek(let matcher, let count):
                 let actual = byDay.values.filter { matcher.matches($0, context: context) }.count
                 if actual < count {
+                    if anyFreeDay { repairable = true }
                     conflicts.append(PlanConflict(
                         ruleID: rule.id,
-                        message: L10n.string("“%@” requires %ld, but this plan contains %ld.", ruleDescription, count, actual),
+                        message: L10n.string("“%@” requires %ld, but this plan contains %ld.", describe(), count, actual),
                         suggestion: L10n.string("Add more suitable meals.")
                     ))
                 }
             case .maximumPrepTime(let scope, let minutes):
                 for day in cookingDays(in: scope) {
-                    guard let meal = byDay[day], meal.prepMinutes > minutes else { continue }
-                    conflicts.append(PlanConflict(
-                        ruleID: rule.id,
-                        message: L10n.string("“%@” is broken: %@ takes about %ld min.", ruleDescription, meal.name, meal.prepMinutes),
-                        suggestion: L10n.string("Choose “Something quicker” for the dinner.")
-                    ))
+                    guard let meal = byDay[day] else { continue }
+                    if meal.prepMinutes <= 0 {
+                        // An unknown time never satisfies a limit: it may take all evening.
+                        if freeDays.contains(day) { repairable = true }
+                        conflicts.append(PlanConflict(
+                            ruleID: rule.id,
+                            message: L10n.string("“%@” cannot be checked: %@ has no cooking time.", describe(), meal.name),
+                            suggestion: L10n.string("Add a cooking time to the recipe.")
+                        ))
+                    } else if meal.prepMinutes > minutes {
+                        if freeDays.contains(day) { repairable = true }
+                        conflicts.append(PlanConflict(
+                            ruleID: rule.id,
+                            message: L10n.string("“%@” is broken: %@ takes about %ld min.", describe(), meal.name, meal.prepMinutes),
+                            suggestion: L10n.string("Choose “Something quicker” for the dinner.")
+                        ))
+                    }
                 }
-            case .requiredEvery(let weeks, let matcher):
-                let matching = allMeals.filter { matcher.matches($0, context: context) }
-                let seenRecently = matching.contains { (taste.weeksSinceLastPlanned[$0.id] ?? Int.max) < weeks }
+            case .requiredEvery(_, let matcher):
                 let onThisPlan = byDay.values.contains { matcher.matches($0, context: context) }
-                if !seenRecently && !onThisPlan {
+                if isDue(rule, allMeals: allMeals, taste: taste, context: context) && !onThisPlan {
+                    if anyFreeDay { repairable = true }
                     conflicts.append(PlanConflict(
                         ruleID: rule.id,
-                        message: L10n.string("“%@” is overdue and could not be fitted in.", ruleDescription),
+                        message: L10n.string("“%@” is overdue and could not be fitted in.", describe()),
                         suggestion: L10n.string("Free up a day, or make the rule preferred.")
                     ))
                 }
             case .notOnConsecutiveDays(let matcher):
                 if let first = orderedDays.first, let current = byDay[first], let previous = taste.previousWeekDinner,
                    matcher.matches(current, context: context.forDay(first)), matcher.matches(previous, context: context) {
+                    if freeDays.contains(first) { repairable = true }
                     conflicts.append(PlanConflict(ruleID: rule.id,
-                        message: L10n.string("“%@” conflicts with the last dinner of the previous week.", ruleDescription),
+                        message: L10n.string("“%@” conflicts with the last dinner of the previous week.", describe()),
                         suggestion: L10n.string("Choose another dinner for the first day.")))
                 }
                 for index in orderedDays.indices where index > 0 {
                     guard let current = byDay[orderedDays[index]], let previous = byDay[orderedDays[index - 1]],
                           matcher.matches(current, context: context),
                           matcher.matches(previous, context: context) else { continue }
+                    if freeDays.contains(orderedDays[index]) || freeDays.contains(orderedDays[index - 1]) { repairable = true }
                     conflicts.append(PlanConflict(
                         ruleID: rule.id,
                         message: L10n.string(
                             "“%@” is broken: %@ and %@ are back to back.",
-                            ruleDescription, orderedDays[index - 1].nameInSentence, orderedDays[index].nameInSentence
+                            describe(), orderedDays[index - 1].nameInSentence, orderedDays[index].nameInSentence
                         ),
                         suggestion: L10n.string("Swap one of the two days.")
                     ))
                 }
             case .noRepeatWithin:
-                let ids = byDay.values.map(\.id)
-                if Set(ids).count != ids.count || byDay.values.contains(where: { repeatsTooSoon(meal: $0, rules: [rule], taste: taste) }) {
-                    conflicts.append(PlanConflict(ruleID: rule.id, message: ruleDescription,
-                        suggestion: L10n.string("Add a suitable meal or make the rule preferred.")))
+                // The day of the repeat, not just the rule: the second time a dinner comes
+                // round, or a dinner served too recently to come back yet.
+                var seen = Set<UUID>()
+                for day in orderedDays {
+                    guard let meal = byDay[day] else { continue }
+                    let repeated = !seen.insert(meal.id).inserted
+                    guard repeated || repeatsTooSoon(meal: meal, rules: [rule], taste: taste) else { continue }
+                    if anyFreeDay { repairable = true }
+                    conflicts.append(PlanConflict(
+                        ruleID: rule.id,
+                        message: L10n.string("“%@” cannot be satisfied on %@.", describe(), day.nameInSentence),
+                        suggestion: L10n.string("Add a suitable meal or make the rule preferred.")
+                    ))
                 }
             case .dinnerMode(let scope, let mode):
-                for day in scope.days() {
+                // Set by the day's plan, never by the choice of dinner.
+                for day in orderedDays where scope.covers(day) {
                     if contexts[day]?.overridesDinnerMode == true { continue }
                     guard let item = plan[day] else { continue }
                     let actual: DayDinnerMode
                     switch item.kind { case .meal: actual = .cook; case .away: actual = .away
                     case .takeaway: actual = .takeaway; case .leftovers: actual = .leftovers }
-                    if actual != mode { conflicts.append(PlanConflict(ruleID: rule.id, message: ruleDescription)) }
+                    if actual != mode {
+                        conflicts.append(PlanConflict(
+                            ruleID: rule.id,
+                            message: L10n.string("“%@” cannot be satisfied on %@.", describe(), day.nameInSentence)
+                        ))
+                    }
                 }
             }
         }
@@ -791,8 +953,14 @@ struct MealPlanGenerator {
         var frozenAllocations: [UUID: Double] = [:]
         for day in orderedDays {
             guard let item = plan[day] else { continue }
-            if let limit = contexts[day]?.maximumPrepMinutes, let meal = byDay[day], meal.prepMinutes > limit {
-                conflicts.append(PlanConflict(message: L10n.string("%@ exceeds the time available on %@.", meal.name, day.nameInSentence)))
+            if let limit = contexts[day]?.maximumPrepMinutes, let meal = byDay[day] {
+                if meal.prepMinutes <= 0 {
+                    if freeDays.contains(day) { repairable = true }
+                    conflicts.append(PlanConflict(message: L10n.string("%@ has no cooking time, so it may not fit the time available on %@.", meal.name, day.nameInSentence)))
+                } else if meal.prepMinutes > limit {
+                    if freeDays.contains(day) { repairable = true }
+                    conflicts.append(PlanConflict(message: L10n.string("%@ exceeds the time available on %@.", meal.name, day.nameInSentence)))
+                }
             }
             if let batch = item.freezerBatch {
                 if item.freezerConsumed == true { continue }
@@ -811,12 +979,20 @@ struct MealPlanGenerator {
                 allocated[source, default: 0] += item.effectiveServings
                 let available = max(0, (plan[source]?.effectiveServings ?? 0) - (contexts[source] ?? DayPlanContext()).effectiveDiners)
                 if item.mealID == nil || allocated[source, default: 0] > available {
+                    // Servings are set by the day plans, but which earlier dinner can be eaten
+                    // again depends on what it is when a ban covers this day.
+                    let banCoversDay = rules.contains { rule in
+                        guard rule.strength == .required, rule.isActive(inWeek: plan.startDate),
+                              case .excludedOn(let scope, _) = rule.constraint.servingConstraint else { return false }
+                        return scope.covers(day)
+                    }
+                    if anyFreeDay && (item.mealID == nil || banCoversDay) { repairable = true }
                     conflicts.append(PlanConflict(message: L10n.string("Not enough leftovers for %@.", day.nameInSentence),
                         suggestion: L10n.string("Increase the number of extra servings on %@.", source.nameInSentence)))
                 }
             }
         }
-        return conflicts
+        return (conflicts: conflicts, repairable: repairable)
     }
 }
 

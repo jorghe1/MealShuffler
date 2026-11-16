@@ -67,18 +67,25 @@ final class RuleEngineTests: XCTestCase {
         }
     }
 
+    /// Saturday asks for one dish only, so whether it is served says whether the window let
+    /// it back: a category rule would be satisfied by another pizza whatever the window did.
     func testARepeatWindowOnlyReachesBackAsFarAsItSays() throws {
         let old = try XCTUnwrap(meals.first { $0.tags.contains(.pizza) })
-        let rules = [PlanningRule(title: "Varied", constraint: .noRepeatWithin(weeks: 2))]
-        // Planned five weeks ago: outside the window, so it is allowed again.
-        let taste = TasteProfile(weeksSinceLastPlanned: [old.id: 5])
-        let saturdayPizza = [
-            PlanningRule(title: "Pizza", constraint: .requiredOn(day: .day(.saturday), matcher: .tag(.pizza)))
+        let rules = [
+            PlanningRule(title: "Varied", constraint: .noRepeatWithin(weeks: 2)),
+            PlanningRule(title: "That pizza", constraint: .requiredOn(day: .day(.saturday), matcher: .exactMeal(old.id)))
         ]
-        let result = generator(seed: 3).generate(
-            preferredMeals: meals, allMeals: meals, rules: rules + saturdayPizza, taste: taste
-        )
-        XCTAssertTrue(cooked(result).contains { $0.tags.contains(.pizza) })
+        func saturday(weeksAgo: Int) -> UUID? {
+            generator(seed: 3).generate(
+                preferredMeals: meals, allMeals: meals, rules: rules,
+                taste: TasteProfile(weeksSinceLastPlanned: [old.id: weeksAgo])
+            ).plan[.saturday]?.mealID
+        }
+        // Outside the window, and exactly at its edge: allowed again.
+        XCTAssertEqual(saturday(weeksAgo: 5), old.id)
+        XCTAssertEqual(saturday(weeksAgo: 2), old.id)
+        // Inside it: held back, even though that leaves Saturday unplanned.
+        XCTAssertNotEqual(saturday(weeksAgo: 1), old.id)
     }
 
     // MARK: - Bring it back
@@ -97,15 +104,23 @@ final class RuleEngineTests: XCTestCase {
         }
     }
 
+    /// No soup can be planned this week, so a quiet rule can only be quiet because a soup was
+    /// served recently. Without that, the same week reports the rule as overdue.
     func testRequiredEveryStaysQuietWhenItWasRecentlyServed() throws {
         let soup = try XCTUnwrap(meals.first { $0.tags.contains(.soup) })
-        let rules = [
-            PlanningRule(title: "Soup sometimes", constraint: .requiredEvery(weeks: 4, matcher: .tag(.soup)))
-        ]
-        let taste = TasteProfile(weeksSinceLastPlanned: [soup.id: 1])
-        let result = generator(seed: 11)
-            .generate(preferredMeals: meals, allMeals: meals, rules: rules, taste: taste)
-        XCTAssertTrue(result.conflicts.filter { $0.severity == .blocking }.isEmpty)
+        let every = PlanningRule(title: "Soup sometimes", constraint: .requiredEvery(weeks: 4, matcher: .tag(.soup)))
+        let noSoup = PlanningRule(title: "No soup this week", constraint: .excludedOn(day: .everyDay, matcher: .tag(.soup)))
+
+        let recent = generator(seed: 11).generate(
+            preferredMeals: meals, allMeals: meals, rules: [every, noSoup],
+            taste: TasteProfile(weeksSinceLastPlanned: [soup.id: 1])
+        )
+        XCTAssertFalse(cooked(recent).contains { $0.tags.contains(.soup) })
+        XCTAssertFalse(recent.conflicts.contains { $0.ruleID == every.id })
+        XCTAssertTrue(recent.conflicts.filter { $0.severity == .blocking }.isEmpty)
+
+        let overdue = generator(seed: 11).generate(preferredMeals: meals, allMeals: meals, rules: [every, noSoup])
+        XCTAssertTrue(overdue.conflicts.contains { $0.ruleID == every.id }, "The control: without a recent soup it is overdue")
     }
 
     // MARK: - Ingredient rules

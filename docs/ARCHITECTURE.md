@@ -1,6 +1,6 @@
 # Architecture
 
-How Meal Shuffler is put together, as of 0.7.1. Written against the code on
+How Meal Shuffler is put together, as of 0.8.0. Written against the code on
 `claude/phase-1-3`; when this file and the code disagree, the code wins and this file is out of
 date. Product behaviour is in [README.md](../README.md), the design system in
 [DESIGN.md](../DESIGN.md), status and backlog in [ROADMAP.md](ROADMAP.md).
@@ -8,7 +8,7 @@ date. Product behaviour is in [README.md](../README.md), the design system in
 ## Targets
 
 Defined in [`project.yml`](../project.yml) (XcodeGen). iOS 17+, Swift 5 language mode, no
-third-party dependencies. `MARKETING_VERSION` is 0.7.1.
+third-party dependencies. `MARKETING_VERSION` is 0.8.0.
 
 | Target | Type | Bundle id | Compiles |
 | --- | --- | --- | --- |
@@ -55,8 +55,10 @@ MealShuffler/
   Data/          SampleMeals (the 40 built-in dinners)
   Services/      planning, reminders, import, sharing, persistence, export (no SwiftUI views,
                  except DeviceBackupView and CloudSharingView which live beside their services)
-  Store/         AppStore.swift: the single observable store (AppStore+Family.swift holds
-                 the who-cooks, kids-view and wishes part)
+  Store/         AppStore.swift: the single observable store. Extensions by area:
+                 AppStore+Family (who cooks, kids view, wishes, the dinner year),
+                 +Library (collections), +Household (removing one member or rule),
+                 +Week (the photo offer after cooking)
   Views/         Planner/ Meals/ Grocery/ Family/ Rules/ Settings/ Onboarding/ History/
                  Kids/ Board/ Community/ Components/, plus RootView
   Theme/         AppTheme (tokens, button styles, modifiers), Haptics
@@ -144,7 +146,8 @@ store passes it a `ReminderSchedule` value. The logic is static and pure so test
 a household would receive:
 
 1. `candidates(for:)` — everything the settings ask for: dinner at a fixed hour, prep start
-   from the recipe's prep time, thaw the evening before a freezer dinner, a plan-next-week
+   (the recipe's hands-on time when known, otherwise its total time, at most four hours ahead
+   and never before 07:00 on the day), thaw the evening before a freezer dinner, a plan-next-week
    nudge on the last day when next week is empty, a new-week reminder on the first evening of
    an unplanned week, and shopping day.
 2. `oneADay(_:)` — at most one notification per day. The highest `ReminderKind` leads
@@ -190,7 +193,9 @@ Every path ends in the recipe editor with a draft marked for review.
 - **`RecipeCapture`** decides the chain. Online reading is used only when the user turned it on
   (`online-extraction-enabled`, off by default) **and** `RecipeServiceBaseURL` is set.
   - Links: `RecipeImportService` (on-device JSON-LD, microdata fallback) first, then
-    `RemoteRecipeExtractor`.
+    `RemoteRecipeExtractor`. Tracking parameters (`fbclid`, `utm_*`, …) are taken off the
+    link before it is fetched, stored or shared (`RecipeURLIdentity.cleaned`). `RecipeExtractor`
+    is for links only; photos and text have their own paths below.
   - Photos and scans (up to 5 pages): remote first, then `RecipeOCRService` (Vision).
   - Pasted text: remote first, then `RecipeTextStructurer`.
 - **`ChainedRecipeExtractor`** tries extractors in order, returns the first draft with usable

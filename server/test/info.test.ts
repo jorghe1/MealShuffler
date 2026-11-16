@@ -22,7 +22,7 @@ test("privacy and support pages are public HTML in the requested language", asyn
     ["/privacy", undefined, "en", /<h1>Privacy policy<\/h1>/],
     ["/privacy?lang=nb", "en-GB", "nb", /<h1>Personvernerklæring<\/h1>/],
     ["/privacy?lang=en", "nb-NO", "en", /<h1>Privacy policy<\/h1>/],
-    ["/privacy", "nb-NO,nb;q=0.9,en;q=0.8", "nb", /Gjelder fra: 12\. oktober 2026/],
+    ["/privacy", "nb-NO,nb;q=0.9,en;q=0.8", "nb", /Gjelder fra: 15\. november 2026/],
     ["/support", "no", "nb", /<h1>Hjelp for Meal Shuffler<\/h1>/],
     ["/support", "nn-NO", "nb", /Påminnelsene kommer ikke/],
     ["/support", "en-US,en;q=0.9", "en", /<h1>Meal Shuffler support<\/h1>/],
@@ -45,7 +45,7 @@ test("privacy and support pages are public HTML in the requested language", asyn
 
 test("the privacy page states the facts App Review and users ask about", async () => {
   const html = await (await get("/privacy?lang=en")).text();
-  for (const fact of [/Effective date: 12 October 2026/, /no advertising, no analytics and no tracking/,
+  for (const fact of [/Effective date: 15 November 2026/, /no advertising, no analytics and no tracking/,
     /does not use it to train its models/, /Anthropic's Claude/, /off until you turn it on in Settings/,
     /Bring!'s servers then fetch/, /Manage\s+Account\s+Storage/, /does not knowingly\s+collect personal information from children/]) {
     assert.match(html, fact);

@@ -19,6 +19,10 @@ struct ReminderSchedule: Sendable, Equatable {
     var groceryHour: Int
     /// Who cooks, by yyyy-MM-dd day stamp.
     var cooks: [String: String] = [:]
+    /// The days the household's shopping list covers, when it follows a shopping period
+    /// rather than the week. Both set, or the shopping reminder counts to the end of the week.
+    var shoppingPeriodStart: Date? = nil
+    var shoppingPeriodEnd: Date? = nil
 
     static let empty = ReminderSchedule(
         plan: .empty,
@@ -285,13 +289,10 @@ struct DinnerReminderService: ReminderScheduling, @unchecked Sendable {
                     }
 
                     if schedule.prepLeadEnabled, item.kind == .meal,
-                       let meal = meal(for: item, meals: schedule.meals), meal.prepMinutes > 0,
-                       let targetDate = calendar.date(
-                           bySettingHour: schedule.targetDinnerHour, minute: 0, second: 0, of: dayDate
-                       ),
-                       let startDate = calendar.date(byAdding: .minute, value: -meal.prepMinutes, to: targetDate),
-                       startDate > now {
-                        found.append(Candidate(stamp: stamp, kind: .prep, fireDate: startDate, item: item, dayDate: dayDate))
+                       let meal = meal(for: item, meals: schedule.meals),
+                       let lead = prepLead(for: meal, on: dayDate, schedule: schedule, calendar: calendar),
+                       lead.fireDate > now {
+                        found.append(Candidate(stamp: stamp, kind: .prep, fireDate: lead.fireDate, item: item, dayDate: dayDate))
                     }
 
                     // The evening before a freezer dinner, so it gets the night in the fridge.
@@ -392,19 +393,26 @@ struct DinnerReminderService: ReminderScheduling, @unchecked Sendable {
         case .prep:
             guard let item = candidate.item, let dayDate = candidate.dayDate,
                   let meal = meal(for: item, meals: schedule.meals),
-                  let targetDate = calendar.date(bySettingHour: schedule.targetDinnerHour, minute: 0, second: 0, of: dayDate)
+                  let lead = prepLead(for: meal, on: dayDate, schedule: schedule, calendar: calendar)
             else { return nil }
             title = schedule.cooks[candidate.stamp].map { L10n.string("Time to start cooking, %@", $0) }
                 ?? L10n.string("Time to start cooking")
-            lines.append(L10n.string(
-                "%@ takes about %ld min, so dinner is ready at %@.",
-                meal.name, meal.prepMinutes, targetDate.formatted(date: .omitted, time: .shortened)
-            ))
+            let dinnerTime = lead.targetDate.formatted(date: .omitted, time: .shortened)
+            if lead.minutes == lead.recipeMinutes {
+                lines.append(L10n.string(
+                    "%@ takes about %ld min, so dinner is ready at %@.",
+                    meal.name, lead.minutes, dinnerTime
+                ))
+            } else {
+                // The lead was capped, so "takes about N min" would name a time the recipe
+                // does not take. Say only that it needs starting now.
+                lines.append(L10n.string("%@ takes a while, so start now for dinner at %@.", meal.name, dinnerTime))
+            }
             category = categoryIdentifier
 
         case .grocery:
             guard let dayDate = candidate.dayDate else { return nil }
-            let dinners = dinnersToShopFor(from: dayDate, in: plans, calendar: calendar)
+            let dinners = dinnersToShopFor(from: dayDate, in: plans, schedule: schedule, calendar: calendar)
             guard dinners > 0 else { return nil }
             title = L10n.string("Shopping day")
             lines.append(dinners == 1
@@ -446,6 +454,39 @@ struct DinnerReminderService: ReminderScheduling, @unchecked Sendable {
             if category == infoCategoryIdentifier { category = planCategoryIdentifier }
         }
         return Content(title: title, body: lines.joined(separator: "\n"), categoryIdentifier: category, destination: destination)
+    }
+
+    /// The longest head start a prep reminder gives, and the earliest it may come.
+    static let maximumPrepLeadMinutes = 240
+    static let earliestPrepReminderHour = 7
+
+    /// When the start-cooking reminder fires, and how many minutes before dinner that is.
+    struct PrepLead: Equatable, Sendable {
+        let fireDate: Date
+        let targetDate: Date
+        /// Minutes between `fireDate` and dinner.
+        let minutes: Int
+        /// The time the reminder is timed off: hands-on minutes when known, else the total.
+        let recipeMinutes: Int
+    }
+
+    /// Timed off the hands-on time when the recipe has one, else its total time, but never
+    /// more than four hours ahead and never before 07:00 on the dinner day.
+    ///
+    /// The total alone sent a 20-hour recipe's reminder at 22:00 the evening before -- a
+    /// second notification that day and none on the day itself -- and a 12-hour one at dawn.
+    /// The reminder is about starting dinner, not about a marinade that began yesterday.
+    static func prepLead(for meal: Meal, on dayDate: Date, schedule: ReminderSchedule, calendar: Calendar) -> PrepLead? {
+        let recipeMinutes = (meal.activeMinutes ?? 0) > 0 ? (meal.activeMinutes ?? 0) : meal.prepMinutes
+        guard recipeMinutes > 0,
+              let targetDate = calendar.date(bySettingHour: schedule.targetDinnerHour, minute: 0, second: 0, of: dayDate),
+              let earliest = calendar.date(bySettingHour: earliestPrepReminderHour, minute: 0, second: 0, of: dayDate),
+              earliest < targetDate else { return nil }
+        let wanted = min(recipeMinutes, maximumPrepLeadMinutes)
+        guard let start = calendar.date(byAdding: .minute, value: -wanted, to: targetDate) else { return nil }
+        let fireDate = max(start, earliest)
+        let minutes = Int((targetDate.timeIntervalSince(fireDate) / 60).rounded())
+        return PrepLead(fireDate: fireDate, targetDate: targetDate, minutes: minutes, recipeMinutes: recipeMinutes)
     }
 
     static func meal(for item: PlannedMeal, meals: [Meal]) -> Meal? {
@@ -494,9 +535,30 @@ struct DinnerReminderService: ReminderScheduling, @unchecked Sendable {
         return nil
     }
 
-    /// Dinners still to cook from the shopping day to the end of its week.
-    private static func dinnersToShopFor(from date: Date, in plans: [WeeklyPlan], calendar: Calendar) -> Int {
+    /// Dinners still to cook from the shopping day to the end of what the list covers.
+    ///
+    /// With a shopping period that is the period, across both weeks, because that is what
+    /// the list was built for; a reminder that counted to Sunday announced a shorter list
+    /// than the one waiting in the app. Without one, the end of the shopping day's week.
+    static func dinnersToShopFor(from date: Date, in plans: [WeeklyPlan], schedule: ReminderSchedule, calendar: Calendar) -> Int {
         let start = calendar.startOfDay(for: date)
+        // A shopping day after the period has ended belongs to a period not chosen yet: count
+        // by the week then, rather than say nothing.
+        if let periodStart = schedule.shoppingPeriodStart, let periodEnd = schedule.shoppingPeriodEnd,
+           start <= calendar.startOfDay(for: periodEnd) {
+            let from = max(start, calendar.startOfDay(for: periodStart))
+            // Inclusive of the period's last day.
+            guard let through = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: periodEnd)) else { return 0 }
+            var count = 0
+            for plan in plans {
+                count += plan.meals.filter { item in
+                    guard item.kind == .meal, item.mealID != nil else { return false }
+                    let day = calendar.startOfDay(for: plan.date(for: item.day, calendar: calendar))
+                    return day >= from && day < through
+                }.count
+            }
+            return count
+        }
         for plan in plans {
             let weekEnd = WeekAnchor.startOfNextWeek(after: plan.startDate, calendar: calendar)
             guard start >= calendar.startOfDay(for: plan.startDate), start < weekEnd else { continue }

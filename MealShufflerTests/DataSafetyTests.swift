@@ -17,7 +17,7 @@ final class DataSafetyTests: XCTestCase {
         return url
     }
 
-    private func snapshot(householdSize: Int = 4) -> AppStateSnapshot {
+    private func snapshot(householdSize: Int = 4, customMeals: [Meal] = []) -> AppStateSnapshot {
         AppStateSnapshot(
             hasCompletedOnboarding: true,
             memberPreferences: [:],
@@ -28,7 +28,7 @@ final class DataSafetyTests: XCTestCase {
             manualGroceryItems: [],
             pantryStaples: ["olivenolje"],
             aisleOrder: GroceryAisle.allCases,
-            customMeals: [],
+            customMeals: customMeals,
             favoriteMealIDs: [],
             dayContexts: [:],
             feedbackEvents: [],
@@ -310,6 +310,48 @@ final class DataSafetyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: images.appendingPathComponent("kept.jpg")), Data("from backup".utf8))
         XCTAssertEqual(try Data(contentsOf: images.appendingPathComponent("added.jpg")), Data("new".utf8))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["SharedRecipeImages"])
+    }
+
+    /// Two ingredient lines sharing an id, from a build before line ids, is the kind of recipe
+    /// an import must refuse and a household's own backup must still carry. One such recipe
+    /// used to make the whole backup impossible to export or restore.
+    func testARecipeWithDuplicateIngredientIDsStillBacksUpAndRestores() throws {
+        let root = try makeDirectory()
+        var salt = Ingredient(name: "Salt", quantity: 1, unit: "ts", aisle: .pantry)
+        var pepper = Ingredient(name: "Pepper", quantity: 1, unit: "ts", aisle: .pantry)
+        salt.lineID = "line-1"
+        pepper.lineID = "line-1"
+        let meal = Meal(name: "Gammel gryte", subtitle: "", emoji: "🍲", prepMinutes: 40, tags: [.meat],
+                        ingredients: [salt, pepper], source: .manual)
+        let state = snapshot(householdSize: 2, customMeals: [meal])
+
+        let document = try DeviceBackupDocument(state: state, files: [:])
+        let reread = try DeviceBackupDocument(wrapper: document.wrapper())
+        XCTAssertEqual(reread.state.customMeals.first?.ingredients.count, 2)
+
+        let suite = "DataSafetyTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = makeStore(repository: UserDefaultsStateRepository(defaults: defaults))
+        try reread.restore(into: store, roots: ["images__": root.appendingPathComponent("SharedRecipeImages", isDirectory: true)])
+
+        XCTAssertEqual(store.householdSize, 2)
+        XCTAssertTrue(store.customMeals.contains { $0.id == meal.id })
+    }
+
+    /// A Mac adds `.DS_Store` to a folder it has shown. The backup is still the two children
+    /// this app wrote, and reads.
+    func testABackupWithAStrayFileBesideItsContentsStillReads() throws {
+        let state = snapshot(householdSize: 3)
+        let wrapper = FileWrapper(directoryWithFileWrappers: [
+            "state.json": FileWrapper(regularFileWithContents: try JSONEncoder().encode(state)),
+            "files": FileWrapper(directoryWithFileWrappers: [:]),
+            ".DS_Store": FileWrapper(regularFileWithContents: Data("finder".utf8))
+        ])
+
+        let document = try DeviceBackupDocument(wrapper: wrapper)
+
+        XCTAssertEqual(document.state.householdSize, 3)
     }
 
     // MARK: - Saved blobs from earlier versions

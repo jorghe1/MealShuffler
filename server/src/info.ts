@@ -83,7 +83,7 @@ const NAV = {
 const PRIVACY: Record<InfoLanguage, InfoPage> = {
   en: {
     title: "Privacy policy",
-    lead: `Effective date: 12 October 2026. Meal Shuffler is a dinner planner for families. It keeps
+    lead: `Effective date: 15 November 2026. Meal Shuffler is a dinner planner for families. It keeps
 your meal planning on your phone: there is no account, no advertising, no analytics and no tracking.
 A few optional features send specific content off your phone when you use them. This policy describes
 each of them.`,
@@ -155,8 +155,10 @@ install ID is not sent. From then on, Bring! processes the list under its own pr
       { heading: "Deleting your data", body: `<p>Deleting the app deletes the data stored on your phone.
 Data kept in iCloud can be removed in the iOS Settings app under your name (Apple ID) → iCloud → Manage
 Account Storage. The recipe service keeps nothing, so there is nothing to delete there.</p>` },
-      { heading: "Children", body: `<p>Meal Shuffler is a family tool used by parents. It has no accounts
-and does not knowingly collect personal information from children.</p>` },
+      { heading: "Children", body: `<p>Meal Shuffler is a family tool that parents set up and manage. It has a kids view where a
+child can see the week's dinners, vote on dishes and wish for one, on a parent's phone or
+tablet. What is chosen there is stored on the device like everything else. The app has no
+accounts and does not knowingly collect personal information from children.</p>` },
       { heading: "Changes to this policy", body: `<p>If this policy changes, the new version will be
 published here with a new effective date.</p>` },
       { heading: "Contact", body: `<p>{contact}</p>` },
@@ -164,7 +166,7 @@ published here with a new effective date.</p>` },
   },
   nb: {
     title: "Personvernerklæring",
-    lead: `Gjelder fra: 12. oktober 2026. Meal Shuffler er en middagsplanlegger for familier.
+    lead: `Gjelder fra: 15. november 2026. Meal Shuffler er en middagsplanlegger for familier.
 Planleggingen holdes på telefonen din: Det finnes ingen konto, ingen reklame, ingen analyse og ingen
 sporing. Noen valgfrie funksjoner sender bestemt innhold fra telefonen når du bruker dem. Denne
 erklæringen beskriver hver av dem.`,
@@ -241,8 +243,10 @@ personvernerklæring.</p>` },
       { heading: "Slette dataene dine", body: `<p>Når du sletter appen, slettes dataene som er lagret på
 telefonen. Data i iCloud kan fjernes i Innstillinger-appen under navnet ditt (Apple-ID) → iCloud →
 Administrer kontolagring. Oppskriftstjenesten lagrer ingenting, så der er det ingenting å slette.</p>` },
-      { heading: "Barn", body: `<p>Meal Shuffler er et familieverktøy som brukes av foreldre. Appen har
-ingen kontoer og samler ikke bevisst inn personopplysninger fra barn.</p>` },
+      { heading: "Barn", body: `<p>Meal Shuffler er et familieverktøy som foreldre setter opp og styrer. Appen har en
+barnevisning der et barn kan se ukas middager, stemme på retter og ønske seg en rett, på en
+forelders telefon eller nettbrett. Det som velges der, lagres på enheten som alt annet. Appen
+har ingen kontoer og samler ikke bevisst inn personopplysninger fra barn.</p>` },
       { heading: "Endringer i erklæringen", body: `<p>Hvis erklæringen endres, publiseres den nye
 versjonen her med ny dato.</p>` },
       { heading: "Kontakt", body: `<p>{contact}</p>` },

@@ -24,17 +24,15 @@ struct PantryStaplesView: View {
             }
 
             Section("Always at home") {
-                if store.pantryStapleNames.isEmpty {
+                if store.pantryStaples.isEmpty {
                     Text("Nothing yet. Add items here, or long-press a line on the shopping list.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(store.pantryStapleNames, id: \.self) { staple in
-                    Text(staple)
+                // The names as the household wrote them, not the folded keys they match by.
+                ForEach(store.pantryStapleList) { staple in
+                    Text(staple.name)
                 }
-                .onDelete { offsets in
-                    let names = store.pantryStapleNames
-                    store.removeStaples(Set(offsets.compactMap { names.indices.contains($0) ? names[$0] : nil }))
-                }
+                .onDelete(perform: remove)
             }
         }
         .navigationTitle("Pantry staples")
@@ -44,7 +42,12 @@ struct PantryStaplesView: View {
     private func add() {
         let cleaned = newStaple.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
-        store.pantryStaples.insert(AppStore.stapleKey(cleaned))
+        store.addStaple(named: cleaned)
         newStaple = ""
+    }
+
+    private func remove(at offsets: IndexSet) {
+        let staples = store.pantryStapleList
+        store.removeStaples(Set(offsets.compactMap { staples.indices.contains($0) ? staples[$0].key : nil }))
     }
 }

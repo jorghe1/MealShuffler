@@ -106,6 +106,83 @@ final class RecipeImportTests: XCTestCase {
         }
     }
 
+    /// Whole-word matching sent most Norwegian dinners to the pantry: plurals and compounds
+    /// never equal their keyword. Also what a typed shopping-list item is filed under.
+    func testNorwegianPluralsAndCompoundsFindTheirAisle() {
+        let cases: [(String, GroceryAisle)] = [
+            ("Poteter", .produce),
+            ("Gulrøtter", .produce),
+            ("Tomater", .produce),
+            ("Rødløk", .produce),
+            ("Blomkål", .produce),
+            ("Kyllingfilet", .meatAndFish),
+            ("Laksefilet", .meatAndFish),
+            ("Torskefilet", .meatAndFish),
+            ("Kjøttdeig", .meatAndFish),
+            ("Matfløte", .dairy),
+            ("Lettrømme", .dairy),
+            ("Salt og pepper", .pantry),
+            ("Pepper", .pantry),
+            ("Kvernet sort pepper", .pantry),
+            ("Black pepper", .pantry),
+            ("Rød paprika", .produce),
+            ("Bell pepper", .produce),
+            ("Butternut squash", .produce),
+            ("Hakkede tomater", .pantry),
+            ("Kyllingbuljong", .pantry),
+            ("Minced garlic", .produce)
+        ]
+        for (name, expected) in cases {
+            XCTAssertEqual(IngredientParser.inferAisle(from: name), expected,
+                           "\(name) should be filed under \(expected.rawValue)")
+        }
+    }
+
+    // MARK: - Lines the noise filter must keep
+
+    func testAStepStartingWithTipIsAStepNotALabel() {
+        XCTAssertFalse(RecipeTextStructurer.isNoise("Tip the flour into the bowl and stir."))
+        XCTAssertFalse(RecipeTextStructurer.isNoise("Tid til å smake på sausen."))
+        XCTAssertTrue(RecipeTextStructurer.isNoise("Tip: swap the spinach for kale."))
+        XCTAssertTrue(RecipeTextStructurer.isNoise("Prep 15 min · Cook 15 min"))
+        XCTAssertTrue(RecipeTextStructurer.isNoise("Tid: 30 min"))
+        XCTAssertTrue(RecipeTextStructurer.isNoise("Tips"))
+    }
+
+    func testAnIngredientSetInCapitalsIsKept() {
+        XCTAssertFalse(RecipeTextStructurer.isNoise("400 G KJØTTDEIG"))
+        XCTAssertTrue(RecipeTextStructurer.isNoise("SLIK GJØR DU"), "A heading in capitals is still a heading")
+        let result = RecipeTextStructurer.structure(lines: [
+            "TACO", "INGREDIENSER", "400 G KJØTTDEIG", "1 PK TACOKRYDDER", "SLIK GJØR DU", "1. Stek kjøttdeigen."
+        ])
+        XCTAssertEqual(result.ingredientLines, ["400 G KJØTTDEIG", "1 PK TACOKRYDDER"])
+    }
+
+    func testPastedTextWithNoRecipeSaysItWasText() {
+        XCTAssertThrowsError(try RecipeTextStructurer.draft(fromPastedText: "hello")) { error in
+            XCTAssertEqual(error.localizedDescription, L10n.string("No recipe could be read from that text."))
+        }
+    }
+
+    // MARK: - Tracking parameters
+
+    func testCleaningRemovesOnlyTrackingParameters() throws {
+        let url = try XCTUnwrap(URL(string: "https://matprat.no/oppskrifter/taco/?page=2&utm_source=facebook&fbclid=IwAR0&gclid=x&mc_cid=1&mc_eid=2&UTM_Campaign=y#ingredienser"))
+        XCTAssertEqual(RecipeURLIdentity.cleaned(url).absoluteString,
+                       "https://matprat.no/oppskrifter/taco/?page=2#ingredienser")
+
+        let onlyTracking = try XCTUnwrap(URL(string: "https://example.com/a?fbclid=1"))
+        XCTAssertEqual(RecipeURLIdentity.cleaned(onlyTracking).absoluteString, "https://example.com/a")
+
+        let untouched = try XCTUnwrap(URL(string: "https://example.com/a?id=1&utm=keep#x"))
+        XCTAssertEqual(RecipeURLIdentity.cleaned(untouched), untouched, "Nothing else is changed")
+    }
+
+    func testCleanedAndOriginalLinksAreTheSameRecipe() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com/a?id=1&fbclid=abc"))
+        XCTAssertEqual(RecipeURLIdentity.normalized(RecipeURLIdentity.cleaned(url)), RecipeURLIdentity.normalized(url))
+    }
+
     // MARK: - Link import
 
     func testHTMLDecodingFallsBackFromUTF8ToLatin1() throws {

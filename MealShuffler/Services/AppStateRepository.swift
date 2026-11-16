@@ -239,7 +239,7 @@ struct AppStateSnapshot: Codable {
         hasCompletedOnboarding = try values.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
         rules = try values.decodeIfPresent([LenientRule].self, forKey: .rules)
             .map { $0.compactMap(\.rule) }
-            ?? PlanningRule.starterRules(meals: SampleMeals.all)
+            ?? PlanningRule.starterRules()
         plan = try values.decodeIfPresent(WeeklyPlan.self, forKey: .plan) ?? .empty
         checkedGroceryIDs = try values.decodeIfPresent(Set<String>.self, forKey: .checkedGroceryIDs) ?? []
         stockedGroceryIDs = try values.decodeIfPresent(Set<String>.self, forKey: .stockedGroceryIDs) ?? []

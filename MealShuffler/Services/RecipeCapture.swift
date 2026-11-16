@@ -21,31 +21,26 @@ enum RecipeCapture {
         ])
     }
 
-    /// Photos: the service reads a page far better than OCR plus heuristics can, so it goes
-    /// first here. On-device recognition remains the offline fallback.
-    static var imageExtractor: any RecipeExtractor {
-        guard let configuration = remoteConfiguration else { return RecipeOCRService() }
-        return ChainedRecipeExtractor(extractors: [
-            RemoteRecipeExtractor(configuration: configuration),
-            RecipeOCRService()
-        ])
-    }
-
     /// Text pasted in or shared from another app.
     ///
     /// The service reads prose far better than heuristics, so it goes first -- but it is no
     /// longer required. This was the one path with no local equivalent, which meant that with
     /// no service deployed, pasting a recipe answered with an error.
     static func extractText(_ text: String) async throws -> ImportedRecipeDraft {
+        var serviceError: Error?
         if let configuration = remoteConfiguration {
             do { return try await RemoteRecipeExtractor(configuration: configuration).extract(fromText: text) }
             catch is CancellationError { throw CancellationError() }
-            catch { /* Preserve an offline path. */ }
+            catch { serviceError = error /* Preserve an offline path. */ }
         }
         try Task.checkCancellation()
-        var draft = try RecipeTextStructurer.draft(fromPastedText: text)
-        draft.extractionNote = L10n.string("Read on this device. Check the extracted amounts and steps against the original source.")
-        return draft
+        do {
+            var draft = try RecipeTextStructurer.draft(fromPastedText: text)
+            draft.extractionNote = L10n.string("Read on this device. Check the extracted amounts and steps against the original source.")
+            return draft
+        } catch {
+            throw preferred(serviceError, over: error)
+        }
     }
 
     /// A scan of one or more pages.
@@ -54,17 +49,33 @@ enum RecipeCapture {
     static func extract(fromImages images: [Data], note: String = "") async throws -> ImportedRecipeDraft {
         guard !images.isEmpty, images.count <= 5 else { throw RecipeImportError.unreadableImage }
         let prepared = try images.map(RecipeImagePreparation.prepare)
+        var serviceError: Error?
         if let configuration = remoteConfiguration {
             do { return try await RemoteRecipeExtractor(configuration: configuration).extract(fromImages: prepared, note: note) }
             catch is CancellationError { throw CancellationError() }
-            catch { /* Keep the source available when the service cannot answer. */ }
+            catch { serviceError = error /* Keep the source available when the service cannot answer. */ }
         }
         try Task.checkCancellation()
-        var draft = try await RecipeOCRService().recognizeRecipe(fromPages: prepared)
-        draft.sourceImages = prepared
-        if !note.isEmpty { draft.sourceText = (draft.sourceText ?? "") + "\n\n" + note }
-        draft.extractionNote = L10n.string("Read on this device. Check the extracted amounts and steps against the original source.")
-        return draft
+        do {
+            var draft = try await RecipeOCRService().recognizeRecipe(fromPages: prepared)
+            draft.sourceImages = prepared
+            if !note.isEmpty { draft.sourceText = (draft.sourceText ?? "") + "\n\n" + note }
+            draft.extractionNote = L10n.string("Read on this device. Check the extracted amounts and steps against the original source.")
+            return draft
+        } catch {
+            throw preferred(serviceError, over: error)
+        }
+    }
+
+    /// Which failure to show when the service and the device both failed.
+    ///
+    /// The service's own explanation ("busy, try later", "too large") says what to do about
+    /// it; the device's fallback can only say it found nothing. A fallback that succeeds is
+    /// still used silently, so this only decides the wording of a failure.
+    static func preferred(_ serviceError: Error?, over fallbackError: Error) -> Error {
+        if fallbackError is CancellationError { return fallbackError }
+        if let service = serviceError as? RecipeImportError, case .service = service { return service }
+        return fallbackError
     }
 
     static func extract(_ capture: CapturedRecipe) async throws -> ImportedRecipeDraft {

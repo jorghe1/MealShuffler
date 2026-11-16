@@ -47,8 +47,19 @@ private struct WelcomeStepView: View {
     let next: () -> Void
     @ScaledMetric(relativeTo: .largeTitle) private var heroSize: CGFloat = 112
 
+    /// The scroll view keeps large text reachable; the minimum height keeps the spacers
+    /// working. Inside a bare `ScrollView` they had no height to share, and everything sat
+    /// at the top of the screen.
     var body: some View {
-        ScrollView {
+        GeometryReader { proxy in
+            ScrollView {
+                content
+                    .frame(minHeight: proxy.size.height)
+            }
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 24) {
             Spacer()
 
@@ -63,7 +74,7 @@ private struct WelcomeStepView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 Text("Dinner plans itself.")
-                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .font(AppTheme.Typography.display)
                     .foregroundStyle(AppTheme.ink)
                 Text(L10n.household("Tell us what you like and which rules matter. Then we'll create a thoughtful week in one tap."))
                     .font(.title3)
@@ -80,7 +91,6 @@ private struct WelcomeStepView: View {
             .accessibilityIdentifier("onboarding.getStarted")
         }
         .padding(24)
-        }
     }
 }
 
@@ -105,7 +115,13 @@ private struct TasteSwipeView: View {
                 Text(L10n.household("What do you like?"))
                     .font(.system(.title, design: .rounded, weight: .bold))
                     .foregroundStyle(AppTheme.ink)
-                Text(L10n.string("Preferences for %@", store.household.members.first(where: { $0.role == .owner })?.displayName ?? L10n.string("Me")))
+                // Only when there is someone else to tell apart: a new install's one member is
+                // called "Me", and "Preferences for Me" read as a mistake.
+                if store.household.members.count > 1 {
+                    Text(L10n.string("Preferences for %@", store.household.members.first(where: { $0.role == .owner })?.displayName ?? L10n.string("Me")))
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.muted)
+                }
                 Text("Swipe right or left")
                     .foregroundStyle(AppTheme.muted)
             }
@@ -278,7 +294,8 @@ private struct TasteCard: View {
         // Was a fixed 430pt, which clipped its own text at larger accessibility sizes.
         .frame(minHeight: 380)
         .clipShape(RoundedRectangle(cornerRadius: AppTheme.heroRadius, style: .continuous))
-        .shadow(color: AppTheme.ink.opacity(0.13), radius: 22, y: 12)
+        // The standard card shadow (`mealCard()`); this one was the heaviest in the app.
+        .shadow(color: .black.opacity(0.07), radius: 18, y: 8)
     }
 }
 

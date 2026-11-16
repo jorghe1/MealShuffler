@@ -221,4 +221,84 @@ final class ReminderVolumeTests: XCTestCase {
         let picked = chosen(makeSchedule(prep: true))
         XCTAssertTrue(picked.allSatisfy { $0.fireDate > now }, "A reminder in the past helps nobody")
     }
+
+    // MARK: - Start-cooking timing
+
+    private func recipe(prep: Int, active: Int? = nil) -> Meal {
+        var meal = Meal(name: "Pulled pork", subtitle: "", emoji: "🍖", prepMinutes: prep, tags: [.meat], ingredients: [])
+        meal.activeMinutes = active
+        return meal
+    }
+
+    private func prepSchedule(for meal: Meal, targetHour: Int = 18) -> ReminderSchedule {
+        var schedule = ReminderSchedule.empty
+        schedule.plan = WeeklyPlan(startDate: weekStart, meals: [PlannedMeal(day: .wednesday, mealID: meal.id, isLocked: false)])
+        schedule.meals = [meal]
+        schedule.dinnerEnabled = true
+        schedule.prepLeadEnabled = true
+        schedule.targetDinnerHour = targetHour
+        return schedule
+    }
+
+    private func prepCandidate(_ schedule: ReminderSchedule) throws -> DinnerReminderService.Candidate {
+        try XCTUnwrap(DinnerReminderService.candidates(for: schedule, calendar: calendar, now: now).first { $0.kind == .prep })
+    }
+
+    /// A 20-hour recipe used to fire at 22:00 the evening before: a second notification that
+    /// day and none on the day itself.
+    func testALongRecipeIsRemindedOnItsOwnDayAtMostFourHoursAhead() throws {
+        let schedule = prepSchedule(for: recipe(prep: 1200))
+        let wednesday = schedule.plan.date(for: .wednesday, calendar: calendar)
+        let prep = try prepCandidate(schedule)
+        XCTAssertTrue(calendar.isDate(prep.fireDate, inSameDayAs: wednesday), "On the dinner day, not the evening before")
+        XCTAssertEqual(calendar.component(.hour, from: prep.fireDate), 14, "Four hours before 18:00")
+        let content = try XCTUnwrap(DinnerReminderService.content(for: prep, schedule: schedule, calendar: calendar))
+        XCTAssertFalse(content.body.contains("1200"), "The text does not promise the whole recipe fits")
+        XCTAssertFalse(content.body.contains("240"), "Nor that the recipe takes four hours")
+    }
+
+    func testTheHandsOnTimeSetsTheReminderWhenKnown() throws {
+        let schedule = prepSchedule(for: recipe(prep: 90, active: 30))
+        let prep = try prepCandidate(schedule)
+        XCTAssertEqual(calendar.component(.hour, from: prep.fireDate), 17)
+        XCTAssertEqual(calendar.component(.minute, from: prep.fireDate), 30)
+        let content = try XCTUnwrap(DinnerReminderService.content(for: prep, schedule: schedule, calendar: calendar))
+        XCTAssertTrue(content.body.contains("30"), "The minutes said are the minutes it was timed off")
+        XCTAssertFalse(content.body.contains("90"))
+    }
+
+    func testNoStartCookingReminderBeforeSevenInTheMorning() throws {
+        let lead = try XCTUnwrap(DinnerReminderService.prepLead(
+            for: recipe(prep: 240), on: weekStart, schedule: prepSchedule(for: recipe(prep: 240), targetHour: 9), calendar: calendar
+        ))
+        XCTAssertEqual(calendar.component(.hour, from: lead.fireDate), 7)
+        XCTAssertEqual(lead.minutes, 120)
+        XCTAssertNotEqual(lead.minutes, lead.recipeMinutes, "Shortened, so the text must not name the recipe's time")
+    }
+
+    // MARK: - Shopping period
+
+    func testTheShoppingReminderCountsToTheEndOfTheWeekWithoutAPeriod() {
+        let schedule = makeSchedule(grocery: true, groceryWeekday: .saturday, nextWeek: true)
+        let plans = [schedule.plan, schedule.nextWeekPlan].compactMap { $0 }
+        let saturday = schedule.plan.date(for: .saturday, calendar: calendar)
+        XCTAssertEqual(DinnerReminderService.dinnersToShopFor(from: saturday, in: plans, schedule: schedule, calendar: calendar), 2)
+    }
+
+    /// The list follows the shopping period, across both weeks; the reminder now does too.
+    func testTheShoppingReminderCountsTheShoppingPeriod() throws {
+        var schedule = makeSchedule(grocery: true, groceryWeekday: .saturday, nextWeek: true)
+        let plans = [schedule.plan, schedule.nextWeekPlan].compactMap { $0 }
+        let saturday = schedule.plan.date(for: .saturday, calendar: calendar)
+
+        // Thursday to next Wednesday, shopping on Saturday: Saturday to Wednesday is five dinners.
+        schedule.shoppingPeriodStart = schedule.plan.date(for: .thursday, calendar: calendar)
+        schedule.shoppingPeriodEnd = try XCTUnwrap(calendar.date(byAdding: .day, value: 9, to: weekStart))
+        XCTAssertEqual(DinnerReminderService.dinnersToShopFor(from: saturday, in: plans, schedule: schedule, calendar: calendar), 5)
+
+        // A period that starts after the shopping day counts from its own start.
+        schedule.shoppingPeriodStart = try XCTUnwrap(calendar.date(byAdding: .day, value: 7, to: weekStart))
+        schedule.shoppingPeriodEnd = try XCTUnwrap(calendar.date(byAdding: .day, value: 13, to: weekStart))
+        XCTAssertEqual(DinnerReminderService.dinnersToShopFor(from: saturday, in: plans, schedule: schedule, calendar: calendar), 7)
+    }
 }

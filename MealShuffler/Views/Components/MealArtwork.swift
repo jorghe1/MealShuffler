@@ -3,9 +3,12 @@ import UIKit
 
 /// One artwork policy for recipe cards, thumbnails and import previews.
 ///
-/// In order: the household's own photo of the dish, the imported recipe photo, a hand-made
-/// drawing dropped into the asset catalog as "Dish-<meal id>", the drawn dish form, and the
-/// emoji only for days nobody cooks (away, takeaway, leftovers).
+/// In the order `body` tries them: the household's own photo of the dish, the imported recipe
+/// photo (while it loads, or if it fails, whatever comes next), a hand-made drawing in the
+/// asset catalog as "Dish-<meal id>", the drawn dish form, and last the emoji. A meal always
+/// has a dish form, so the emoji shows for days nobody cooks (no meal: away, takeaway,
+/// leftovers) and, from the emoji initialiser, when neither the name nor the tags say what the
+/// dish is.
 struct MealArtwork: View {
     let emoji: String
     var imageURL: URL?
@@ -25,23 +28,30 @@ struct MealArtwork: View {
         if let meal {
             photoName = meal.photoName
             photo = meal.photoName.flatMap { DishPhotoCache.shared.image(named: $0) }
-            assetOverride = UIImage(named: "Dish-" + meal.id.uuidString)
-            let inferred = DishForm.form(for: meal)
-            form = inferred
-            palette = DishPalette(meal: meal, form: inferred)
+            // Both cached: this runs on every render of every row that shows the meal -- about
+            // ninety times during one shuffle -- and the catalog lookup and the text folds over
+            // the name and every ingredient are real work.
+            assetOverride = DishArtworkCache.shared.assetOverride(for: meal.id)
+            let drawing = DishArtworkCache.shared.drawing(for: meal)
+            form = drawing.form
+            palette = drawing.palette
         }
     }
 
-    init(emoji: String, imageURL: URL? = nil, tags: Set<MealTag> = []) {
+    /// For places that know the dish only by name and tags: the share poster, the recipe
+    /// editor. The name decides the form as it does for a meal, so the poster draws the same
+    /// dish as the week.
+    init(emoji: String, imageURL: URL? = nil, name: String = "", tags: Set<MealTag> = []) {
         self.emoji = emoji
         self.imageURL = imageURL
         self.tags = tags
-        // The share poster and the recipe editor only know the tags. Tags that say nothing
-        // about the dish (quick, weekend) would give a bare plate; the chosen emoji says more.
-        let inferred = DishForm.form(name: "", tags: tags)
-        if !tags.isEmpty && inferred != .plate {
+        // With nothing to go on, or only tags that say nothing about the dish (quick,
+        // weekend), the drawing would be a bare plate; the chosen emoji says more.
+        guard !name.isEmpty || !tags.isEmpty else { return }
+        let inferred = DishForm.form(name: name, tags: tags)
+        if inferred != .plate {
             form = inferred
-            palette = DishPalette(form: inferred, name: "", tags: tags, ingredientNames: [])
+            palette = DishPalette(form: inferred, name: name, tags: tags, ingredientNames: [])
         }
     }
 
@@ -102,6 +112,56 @@ private final class DishPhotoCache: @unchecked Sendable {
         if let cached = images.object(forKey: name as NSString) { return cached }
         guard let data = RecipeLibraryStorage.image(named: name), let image = UIImage(data: data) else { return nil }
         images.setObject(image, forKey: name as NSString)
+        return image
+    }
+}
+
+/// The derived drawing and the asset-catalog lookup per dish, so `MealArtwork.init` does the
+/// work once rather than on every render. NSCache is itself thread-safe.
+private final class DishArtworkCache: @unchecked Sendable {
+    static let shared = DishArtworkCache()
+
+    final class Drawing {
+        let form: DishForm
+        let palette: DishPalette
+
+        init(form: DishForm, palette: DishPalette) {
+            self.form = form
+            self.palette = palette
+        }
+    }
+
+    /// Boxed so a miss is remembered as well: most dishes have no drawing of their own, and
+    /// NSCache cannot hold a nil.
+    final class Asset {
+        let image: UIImage?
+
+        init(image: UIImage?) {
+            self.image = image
+        }
+    }
+
+    private let drawings = NSCache<NSString, Drawing>()
+    private let assets = NSCache<NSString, Asset>()
+
+    /// Keyed by what decides the drawing, so renaming or retagging a dish draws it afresh.
+    /// Ingredients count by number only: an ingredient renamed in place keeps the old colours
+    /// until the app is next launched, which is cheaper than folding them all on every render.
+    func drawing(for meal: Meal) -> Drawing {
+        let tags = meal.tags.map(\.rawValue).sorted().joined(separator: ",")
+        let key = NSString(string: meal.id.uuidString + "|" + meal.name + "|" + tags + "|" + String(meal.ingredients.count))
+        if let cached = drawings.object(forKey: key) { return cached }
+        let form = DishForm.form(for: meal)
+        let drawing = Drawing(form: form, palette: DishPalette(meal: meal, form: form))
+        drawings.setObject(drawing, forKey: key)
+        return drawing
+    }
+
+    func assetOverride(for id: UUID) -> UIImage? {
+        let key = NSString(string: id.uuidString)
+        if let cached = assets.object(forKey: key) { return cached.image }
+        let image = UIImage(named: "Dish-" + id.uuidString)
+        assets.setObject(Asset(image: image), forKey: key)
         return image
     }
 }

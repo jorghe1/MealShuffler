@@ -31,13 +31,16 @@ struct PlanConflictView: View {
                                 }
                             }
                         }
-                    }.buttonStyle(.bordered)
+                    }.buttonStyle(.secondary)
                 }.padding(.vertical, 6)
             }
         } label: {
             Label(conflicts.count == 1 ? L10n.string("%ld rule conflict", 1) : L10n.string("%ld rule conflicts", conflicts.count), systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(AppTheme.warning)
-        }.padding(14).background(AppTheme.warning.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .padding(AppTheme.Space.m)
+        .background(AppTheme.warning.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.controlRadius, style: .continuous))
         .sheet(item: $pickingDay) { MealPickerView(day: $0, nextWeek: nextWeek).environment(store) }
         .sheet(item: $editingRule) { AddRuleView(editing: $0).environment(store) }
         .sheet(item: $editingDay) { day in

@@ -238,10 +238,59 @@ final class RecipeParsingTests: XCTestCase {
     }
 
     /// A recipe spread over two pages keeps its order across them.
-    func testPagesKeepTheirOrderWhenStitched() {
+    ///
+    /// The second page's lines sit near its top, above where the first page's last lines sat.
+    /// Read through the whole OCR path, the steps must still come out page one first.
+    func testPagesKeepTheirOrderWhenStitched() throws {
         typealias Line = RecipeOCRService.RecognisedLine
-        let first = Line(text: "later on page one", top: 0.9, left: 0, height: 0.02)
-        let second = Line(text: "early on page two", top: 0.1, left: 0, height: 0.02).onPage(1)
-        XCTAssertLessThan(first.top, second.top)
+        let pageOne = [
+            Line(text: "Fiskegrateng", top: 0.05, left: 0.1, height: 0.08),
+            Line(text: "Ingredienser", top: 0.30, left: 0.1, height: 0.03),
+            Line(text: "600 g torskefilet", top: 0.36, left: 0.1, height: 0.02),
+            Line(text: "4 dl melk", top: 0.42, left: 0.1, height: 0.02),
+            Line(text: "Slik gjør du", top: 0.70, left: 0.1, height: 0.03),
+            Line(text: "1. Sett stekeovnen på 200 grader.", top: 0.80, left: 0.1, height: 0.02),
+            Line(text: "2. Legg fisken i en smurt form.", top: 0.90, left: 0.1, height: 0.02)
+        ]
+        let pageTwo = [
+            Line(text: "4. Stek i 25 minutter.", top: 0.20, left: 0.1, height: 0.02),
+            Line(text: "3. Hell sausen over fisken.", top: 0.10, left: 0.1, height: 0.02)
+        ].map { $0.onPage(1) }
+        // Vision's order is no order: page two first, shuffled.
+        let draft = try RecipeOCRService.draft(from: pageTwo + pageOne.reversed())
+
+        XCTAssertEqual(draft.name, "Fiskegrateng")
+        XCTAssertEqual(draft.ingredientLines, ["600 g torskefilet", "4 dl melk"])
+        XCTAssertEqual(draft.instructions, [
+            "Sett stekeovnen på 200 grader.",
+            "Legg fisken i en smurt form.",
+            "Hell sausen over fisken.",
+            "Stek i 25 minutter."
+        ])
+    }
+
+    /// A full stop after an abbreviation does not end the sentence.
+    func testASubtitleIsNotCutAtAnAbbreviation() {
+        XCTAssertEqual(RecipeImportService.shortSubtitle("Denne retten tar ca. 30 minutter.", fallback: nil),
+                       "Denne retten tar ca. 30 minutter")
+        XCTAssertEqual(RecipeImportService.shortSubtitle("Server med f.eks. Ris eller poteter. Godt til hverdags.", fallback: nil),
+                       "Server med f.eks. Ris eller poteter")
+        XCTAssertEqual(RecipeImportService.shortSubtitle("En rask middag for hele familien! Klar på 20 minutter.", fallback: nil),
+                       "En rask middag for hele familien")
+    }
+
+    /// A pasted recipe that states its time can be quick, as one read by the service can.
+    func testAQuickPastedRecipeIsTaggedQuick() throws {
+        let draft = try RecipeTextStructurer.draft(fromPastedText: """
+        Omelett
+        Tid: 15 minutter
+        Ingredienser
+        3 egg
+        1 dl melk
+        Slik gjør du
+        1. Visp og stek.
+        """)
+        XCTAssertEqual(draft.prepMinutes, 15)
+        XCTAssertTrue(draft.tags.contains(.quick))
     }
 }

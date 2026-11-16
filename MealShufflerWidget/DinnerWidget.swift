@@ -31,29 +31,37 @@ struct DinnerEntry: TimelineEntry {
         summary.cookedStamps.contains(WidgetSummary.stamp(for: dinner.date))
     }
 
-    static let placeholder = DinnerEntry(
-        date: .now,
-        today: PlannedDinnerReader.Dinner(
-            day: .tuesday, date: .now, title: "Fish tacos",
-            emoji: "🌮", prepMinutes: 30, isCooking: true,
-            cook: "Kari", mealID: nil
-        ),
-        rest: [
-            PlannedDinnerReader.Dinner(
-                day: .wednesday, date: .now.addingTimeInterval(86_400), title: "Pasta pesto",
-                emoji: "🍝", prepMinutes: 20, isCooking: true
+    /// The gallery preview. Built-in dishes and groceries, read through the string table so a
+    /// Norwegian household sees «Fisketaco» rather than "Fish tacos".
+    static var placeholder: DinnerEntry {
+        DinnerEntry(
+            date: .now,
+            today: PlannedDinnerReader.Dinner(
+                day: .tuesday, date: .now, title: L10n.string("Fish tacos"),
+                emoji: "🌮", prepMinutes: 30, isCooking: true,
+                cook: "Kari", mealID: nil
             ),
-            PlannedDinnerReader.Dinner(
-                day: .thursday, date: .now.addingTimeInterval(2 * 86_400), title: "Chicken curry",
-                emoji: "🍛", prepMinutes: 40, isCooking: true
-            ),
-            PlannedDinnerReader.Dinner(
-                day: .friday, date: .now.addingTimeInterval(3 * 86_400), title: "Pizza",
-                emoji: "🍕", prepMinutes: 45, isCooking: true
+            rest: [
+                PlannedDinnerReader.Dinner(
+                    day: .wednesday, date: .now.addingTimeInterval(86_400), title: L10n.string("Spaghetti bolognese"),
+                    emoji: "🍝", prepMinutes: 20, isCooking: true
+                ),
+                PlannedDinnerReader.Dinner(
+                    day: .thursday, date: .now.addingTimeInterval(2 * 86_400), title: L10n.string("Lentil curry"),
+                    emoji: "🍛", prepMinutes: 40, isCooking: true
+                ),
+                PlannedDinnerReader.Dinner(
+                    day: .friday, date: .now.addingTimeInterval(3 * 86_400), title: L10n.string("Pizza"),
+                    emoji: "🍕", prepMinutes: 45, isCooking: true
+                )
+            ],
+            summary: WidgetSummary(
+                groceryRemaining: 12,
+                groceryPreview: [L10n.string("Sour cream"), L10n.string("Lime"), L10n.string("Tortilla wraps")],
+                cookedStamps: []
             )
-        ],
-        summary: WidgetSummary(groceryRemaining: 12, groceryPreview: ["Sour cream", "lime", "tortillas"], cookedStamps: [])
-    )
+        )
+    }
 }
 
 struct DinnerProvider: TimelineProvider {
@@ -62,7 +70,8 @@ struct DinnerProvider: TimelineProvider {
     func placeholder(in context: Context) -> DinnerEntry { .placeholder }
 
     func getSnapshot(in context: Context, completion: @escaping (DinnerEntry) -> Void) {
-        completion(context.isPreview ? .placeholder : entry(for: .now, summary: WidgetSummary.load()))
+        guard !context.isPreview else { return completion(.placeholder) }
+        completion(entry(for: .now, state: reader.snapshot(), summary: WidgetSummary.load()))
     }
 
     /// An entry at every midnight until the week turns, planned or not, then a reload.
@@ -73,15 +82,19 @@ struct DinnerProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<DinnerEntry>) -> Void) {
         let calendar = Calendar.current
         let now = Date.now
-        // Read once: the app reloads every timeline whenever it rewrites the summary, and the
-        // widget's own button does the same after ticking a day.
+        // Read once. A summary that changes later brings a fresh timeline: the app reloads the
+        // widget whenever a write changes the summary -- a ticked grocery item included -- and
+        // the widget's own button reloads it after ticking a day.
         let summary = WidgetSummary.load()
-        var entries = [entry(for: now, summary: summary)]
+        // Decoded once for every entry, not once per entry: up to nine full decodes of the
+        // state file per timeline.
+        let state = reader.snapshot()
+        var entries = [entry(for: now, state: state, summary: summary)]
         var midnight = calendar.startOfDay(for: now)
         for _ in 0..<8 {
             guard let next = calendar.date(byAdding: .day, value: 1, to: midnight) else { break }
             midnight = next
-            entries.append(entry(for: midnight, summary: summary))
+            entries.append(entry(for: midnight, state: state, summary: summary))
             // The first midnight of a new week: reload there, when the app or a background
             // refresh may have written the new week.
             if WeekAnchor.startOfWeek(containing: midnight, calendar: calendar) == midnight { break }
@@ -90,8 +103,8 @@ struct DinnerProvider: TimelineProvider {
         completion(Timeline(entries: entries, policy: .after(reload)))
     }
 
-    private func entry(for date: Date, summary: WidgetSummary) -> DinnerEntry {
-        let dinners = reader.upcoming(from: date)
+    private func entry(for date: Date, state: AppStateSnapshot?, summary: WidgetSummary) -> DinnerEntry {
+        let dinners = state.map { reader.upcoming(in: $0, from: date) } ?? []
         return DinnerEntry(date: date, today: dinners.first, rest: Array(dinners.dropFirst(1)), summary: summary)
     }
 }

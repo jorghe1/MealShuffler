@@ -23,11 +23,12 @@ enum RecipeTextStructurer {
         let structured = structure(lines: lines)
         guard !structured.title.isEmpty,
               !(structured.ingredientLines.isEmpty && structured.instructions.isEmpty) else {
-            throw RecipeImportError.recipeNotFound
+            throw RecipeImportError.unreadableText
         }
         let parsed = IngredientParser.parse(lines: structured.ingredientLines)
         let details = metadata(in: text)
-        let tags = RecipeClassifier.tags(name: structured.title, ingredients: parsed.map(\.name))
+        let tags = RecipeClassifier.tags(name: structured.title, ingredients: parsed.map(\.name),
+                                         prepMinutes: details.minutes)
         return ImportedRecipeDraft(
             name: structured.title,
             subtitle: L10n.string("Pasted in – check the details before saving"),
@@ -83,7 +84,7 @@ enum RecipeTextStructurer {
 
         var joined: [String] = []
         for line in ingredientBlock {
-            if let previous = joined.last, matches(previous, #"^\s*[\d.,/½¼¾ ]+\s*(?:g|kg|ml|dl|l|ss|ts|tbsp|tsp|cups?|fedd)?\s*$"#),
+            if let previous = joined.last, matches(previous, amountOnlyPattern),
                !isNoise(line), !isInstruction(line), !matches(line, quantityStartPattern) {
                 joined[joined.count - 1] += " " + line
             } else { joined.append(line) }
@@ -138,10 +139,14 @@ enum RecipeTextStructurer {
         if trimmed.isEmpty { return true }
         if matches(trimmed, decorationPattern) { return true }
         if matches(trimmed, noisePattern) { return true }
-        if matches(trimmed, #"^(?:(?:prep time|cook time|total time|total tid|totalt|tidsbruk|forberedelsestid|forberedelse|aktiv tid|steketid|koketid|tid|time|porsjoner|servings|serves)\s*:?\s*\d|(?:til\s+)?\d+\s*(?:porsjoner|personer|people|servings)\s*$)"#) { return true }
+        if matches(trimmed, labelPattern) { return true }
+        if matches(trimmed, timingOrYieldPattern) { return true }
+        // A short line in capitals is a heading -- unless it starts with an amount, as
+        // "400 G KJØTTDEIG" in a cookbook set in capitals does.
         if trimmed == trimmed.uppercased(),
            trimmed.rangeOfCharacter(from: .letters) != nil,
-           trimmed.split(separator: " ").count <= 3 {
+           trimmed.split(separator: " ").count <= 3,
+           !matches(trimmed, quantityStartPattern) {
             return true
         }
         return false
@@ -170,35 +175,47 @@ enum RecipeTextStructurer {
     }
 
     private static func strippingStepNumber(_ line: String) -> String {
-        replacing(line, pattern: stepPrefixPattern, with: "")
+        replacing(line, regex: stepPrefixPattern, with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Patterns
 
-    private static let ingredientHeaderPattern =
-        #"^\s*(ingredients?|ingredienser|du trenger|you (will )?need)\s*:?\s*$"#
-    private static let methodHeaderPattern =
-        #"^\s*(method|instructions?|directions?|preparation|steps?|fremgangsm\w*|framgangsm\w*|slik gj\w+r du|slik lager du)\s*:?\s*$"#
-    private static let noisePattern =
-        #"^\s*(serves\b|serverer\b|porsjoner\b|antall\b|prep\b|cook(ing)?\s+time\b|total\s+time\b|tid\b|forberedelse\b|photo(graphy)?\b|foto\b|oppskrift\s+av\b|recipe\s+by\b|text\s+by\b|tips?\b)"#
+    // Compiled once. They were compiled again for every line of every page, several times.
+    private static let ingredientHeaderPattern = regex(
+        #"^\s*(ingredients?|ingredienser|du trenger|you (will )?need)\s*:?\s*$"#)
+    private static let methodHeaderPattern = regex(
+        #"^\s*(method|instructions?|directions?|preparation|steps?|fremgangsm\w*|framgangsm\w*|slik gj\w+r du|slik lager du)\s*:?\s*$"#)
+    private static let noisePattern = regex(
+        #"^\s*(serves\b|serverer\b|porsjoner\b|antall\b|cook(ing)?\s+time\b|total\s+time\b|forberedelse\b|photo(graphy)?\b|foto\b|oppskrift\s+av\b|recipe\s+by\b|text\s+by\b)"#)
+    /// "Prep 15 min", "Tid: 30 min", "Tip:" and a bare "Tips" are labels. "Tip the flour into
+    /// the bowl" is a step, so these words count as page furniture only before a colon, a
+    /// number, a separator or the end of the line.
+    private static let labelPattern = regex(
+        #"^\s*(?:prep|tid|tips?)\s*(?::|\d|\x{00B7}|-|\x{2013}|$)"#)
+    private static let timingOrYieldPattern = regex(
+        #"^(?:(?:prep time|cook time|total time|total tid|totalt|tidsbruk|forberedelsestid|forberedelse|aktiv tid|steketid|koketid|tid|time|porsjoner|servings|serves)\s*:?\s*\d|(?:til\s+)?\d+\s*(?:porsjoner|personer|people|servings)\s*$)"#)
+    /// An amount alone on its line, waiting for the ingredient on the next one.
+    private static let amountOnlyPattern = regex(
+        #"^\s*[\d.,/½¼¾ ]+\s*(?:g|kg|ml|dl|l|ss|ts|tbsp|tsp|cups?|fedd)?\s*$"#)
     /// Nothing but digits, punctuation and bullets: page numbers and rules.
-    private static let decorationPattern = #"^[\s\d\-\x{2013}\x{2014}\x{2022}\x{00B7}|]+$"#
-    private static let stepPrefixPattern = #"^\s*\d+\s*[.)]\s+"#
-    private static let quantityStartPattern = #"^\s*(\d+([.,]\d+)?|[\x{00BD}\x{00BC}\x{00BE}\x{2153}\x{2154}]|\d+/\d+)\b"#
+    private static let decorationPattern = regex(#"^[\s\d\-\x{2013}\x{2014}\x{2022}\x{00B7}|]+$"#)
+    private static let stepPrefixPattern = regex(#"^\s*\d+\s*[.)]\s+"#)
+    private static let quantityStartPattern = regex(
+        #"^\s*(\d+([.,]\d+)?|[\x{00BD}\x{00BC}\x{00BE}\x{2153}\x{2154}]|\d+/\d+)\b"#)
 
-    private static func matches(_ value: String, _ pattern: String) -> Bool {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return false
-        }
+    private static func regex(_ pattern: String) -> NSRegularExpression? {
+        try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+    }
+
+    private static func matches(_ value: String, _ regex: NSRegularExpression?) -> Bool {
+        guard let regex else { return false }
         let range = NSRange(value.startIndex..., in: value)
         return regex.firstMatch(in: value, range: range) != nil
     }
 
-    private static func replacing(_ value: String, pattern: String, with template: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return value
-        }
+    private static func replacing(_ value: String, regex: NSRegularExpression?, with template: String) -> String {
+        guard let regex else { return value }
         let range = NSRange(value.startIndex..., in: value)
         return regex.stringByReplacingMatches(in: value, range: range, withTemplate: template)
     }

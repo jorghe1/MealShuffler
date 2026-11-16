@@ -33,7 +33,18 @@ struct PlannedDinnerReader {
     /// Returns an empty array when nothing is planned yet, which the widget renders as its
     /// own invitation rather than as an error.
     func upcoming(from date: Date = .now, calendar: Calendar = .current) -> [Dinner] {
-        guard let snapshot = repository.load() else { return [] }
+        guard let snapshot = snapshot() else { return [] }
+        return upcoming(in: snapshot, from: date, calendar: calendar)
+    }
+
+    /// The saved state, read and decoded once, for a caller that asks about several dates.
+    /// A widget timeline has up to nine entries and decoded the whole file for each one.
+    func snapshot() -> AppStateSnapshot? {
+        repository.load()
+    }
+
+    /// Dinners from `date` to the end of that plan's week, read from a snapshot already loaded.
+    func upcoming(in snapshot: AppStateSnapshot, from date: Date, calendar: Calendar = .current) -> [Dinner] {
         guard let active = activePlan(in: snapshot, on: date, calendar: calendar) else { return [] }
         let plan = active.plan
         let contexts = active.contexts
@@ -46,7 +57,8 @@ struct PlannedDinnerReader {
             let dayDate = plan.date(for: day, calendar: calendar)
             guard calendar.startOfDay(for: dayDate) >= today, let item = plan[day] else { return nil }
             var result = dinner(for: item, on: day, date: dayDate, meals: meals)
-            if result.isCooking, let cookID = contexts[day]?.cookMemberID {
+            if result.isCooking,
+               let cookID = snapshot.tools.cookMemberID(on: dayDate, legacy: contexts[day]?.cookMemberID, calendar: calendar) {
                 result.cook = members.first(where: { $0.id == cookID })?.displayName
             }
             return result

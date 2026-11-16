@@ -81,7 +81,7 @@ belong to. `AppRouter` owns the selected tab; notifications and widget links mov
 | --- | --- | --- |
 | **Uke** (Week) | `WeekPlanView` | Tonight on top, seven compact day rows (swipe to lock or redraw, tap for everything else), one shuffle button for whatever is unlocked, a this/next-week switch, active rules as chips where they shape the week. |
 | **Retter** (Meals) | `MealLibraryView` | Photo grid with category filters, "Lengst siden sist" (history), freezer. "+" opens the five import sources: link, paste text, scan pages, photos, write it yourself. |
-| **Handle** (Shop) | `GroceryListView` | Progress and an add-item field first. Bought and "har hjemme" fold away at the bottom. Export, shopping period, pantry staples and aisle order are in the ⋯ menu. |
+| **Handle** (Shop) | `GroceryListView` | Progress and an add-item field first. Bought and "har hjemme" fold away at the bottom. Sending and sharing the list (Bring!, Reminders, print / PDF, text) has its own button; shopping period, pantry staples and aisle order are in the ⋯ menu. |
 | **Familie** (Family) | `FamilyView` | House rules, who eats and what each person likes, reminders, sharing. Settings (backup, recipe import, privacy) behind the gear. |
 
 Phase 5 adds the kids view (Barnevisning) and, on iPad, the kitchen board (Kjøkkenmodus).
@@ -106,6 +106,8 @@ view.
 | `warning` | 0.62 0.27 0.10 | 0.92 0.58 0.38 | Something is wrong: conflicts, broken rules. |
 | `destructive` | 0.78 0.22 0.20 | 0.95 0.48 0.44 | Delete and discard. |
 | `artworkPaper` | #F7F2E6 | same | Fixed paper behind illustrations, like a photo. |
+| `swipeAction` | 0.12 0.42 0.28 | same | Background of a swipe action. The system draws swipe labels in white, so it stays dark. |
+| `swipeActionNeutral` | 0.39 0.42 0.36 | same | The quieter swipe action beside it. |
 
 Category colours (`categoryFish`, `categoryChicken`, `categoryMeat`, `categoryVegetarian`,
 `categoryOther`) are only for "what kind of food is this", such as the week composition bar.
@@ -148,7 +150,6 @@ its container. A remote image must not change the frame or move actions as it lo
 | `chipRadius` | 12 | Small tiles and tokens. (Chips themselves are capsules.) |
 | `heroRadius` | 28 | The one large image on a screen. |
 | `tapTarget` | 44 | Minimum size of anything tappable. |
-| `primaryAction` | 54 | The one prominent circular action on a screen. |
 | `emojiTile` / `emojiTileCompact` | 56 / 44 | Emoji tiles on full and compact rows. |
 | `rowThumbnail` | 40 | Picture on a compact row (week list, shopping hints). |
 
@@ -166,9 +167,8 @@ Three styles, by role. Pick by how much the action matters, not by looks.
 - **`SecondaryButtonStyle`** — `.secondary` (fits content) and `.secondaryFullWidth`.
   `accentSoft` fill, `accent` text, `.subheadline` semibold, min height 44. Alternatives to the
   primary action, or the main action of something less important.
-- **`IconButtonStyle`** — `.icon`, or `IconButtonStyle(prominent: true)` for an `accent` fill.
-  44 pt circle on `raised`. Icon-only actions on cards and headers; always give it an
-  accessibility label.
+- **`IconButtonStyle`** — `.icon`. 44 pt circle on `raised` with a hairline edge. Icon-only
+  actions on cards and headers; always give it an accessibility label.
 
 `.plain` remains for rows and cards that are tappable as a whole. Avoid `.bordered` and
 `.borderedProminent` in new code; a few remain and should move to the styles above.
@@ -185,9 +185,12 @@ Three styles, by role. Pick by how much the action matters, not by looks.
 
 ### Meal artwork
 
-`MealArtwork` is the single artwork policy for every meal surface: week rows, library grid,
-history, recipe hero, onboarding, import preview, widget and share card. `MealThumbnail` is the
-square wrapper for rows. The order is:
+`MealArtwork` is the single artwork policy for every meal surface in the app: week rows and
+the tonight card, library grid, history, recipe hero, onboarding, import preview, the kids
+view and the kitchen board. The share card uses it too, from the dish's name and tags (it has
+no photos). The widget and the Live Activity show the dish's emoji instead: the drawing code
+is not compiled into the widget extension. `MealThumbnail` is the square wrapper for rows. The
+order is:
 
 1. **Photo** — the meal's own photo (imported, taken by the household, or added after cooking).
    Always authoritative.
@@ -228,9 +231,22 @@ Rules for artwork:
 ### Other shared pieces
 
 - Like/dislike feedback sits on a solid adaptive surface so it reads over photos.
-- `SlotReel` is the shuffle animation; it respects Reduce Motion.
-- `Haptics` is kept to a few physical moments: shuffle, each day landing, ticking an item in
-  the shop, finishing a meal. No haptics for passive updates.
+- The shuffle animation is the reel in each week row (`ReelThumbnail` in `WeekPlanView`): the
+  picture spins and lands, top to bottom, and the dinner's name stays faded until it has. It
+  respects Reduce Motion.
+- `ConfirmationToast` shows the store's `confirmation` at the bottom, above the tab bar and the
+  week's shuffle button, and goes by itself. Problems still get an alert.
+- `Haptics` is kept to moments where something physical was done, and nowhere else: not for
+  navigation, pickers, menus, selection changes or passive updates. The moments are:
+  - a shuffle (the button, a swipe or "New dinner" on a day, shaking the phone, "Try another
+    week" in onboarding), with light ticks while the reels roll and a firmer tap as each day
+    lands;
+  - locking or unlocking a day;
+  - ticking an item off in the shop or on the kitchen board, or setting it aside as at home;
+  - marking a dinner cooked (day sheet, cook mode);
+  - a child's vote in the kids view;
+  - a successful save: a photo of a dinner, a house rule, recipes from a share, a dinner put
+    on the week from the library.
 
 ## Workflow contract
 

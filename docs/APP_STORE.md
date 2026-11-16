@@ -1,6 +1,6 @@
 # App Store Connect metadata (proposal)
 
-Proposed listing for Meal Shuffler 0.7.0, in Norwegian Bokmål (primary) and English (UK/US).
+Proposed listing for Meal Shuffler 0.8.0, in Norwegian Bokmål (primary) and English (UK/US).
 Nothing here is submitted yet. Character counts were checked against Apple's limits; recount
 after any edit. The primary market is Norway, so set **Norwegian (Bokmål)** as the primary
 language and add **English (U.K.)** and **English (U.S.)** with the English text.
@@ -38,7 +38,7 @@ field.
 
 ## Description (≤ 4000)
 
-### Norsk (1,974 characters)
+### Norsk (1,995 characters)
 
 ```
 Middagen er bestemt før noen rekker å spørre.
@@ -60,7 +60,7 @@ REGLER MED EGNE ORD
 HANDLELISTEN ER KLAR
 • Ingrediensene fra hele uka samles, skaleres til antall som spiser og sorteres etter avdeling i butikken.
 • Salt, olje og andre basisvarer holdes utenfor. Det dere har hjemme, legges til side.
-• Del listen, eller legg den i Påminnelser.
+• Del listen, send den til Bring! eller legg den i Påminnelser.
 
 VARSLER SOM IKKE MASER
 • Høyst ett varsel om dagen: kveldens middag, når det er på tide å begynne, handledag, og når noe må tas ut av fryseren.
@@ -69,7 +69,7 @@ VARSLER SOM IKKE MASER
 FOR HELE FAMILIEN
 • Hvem som spiser, hva hver enkelt liker, og hvem som lager maten.
 • Barnevisning: barna ser ukas middager og kan ønske seg en rett.
-• Kjøkkenmodus på iPad: uka og oppskriften synlig på benken.
+• Kjøkkenmodus på iPad: uka og handlelisten synlig på benken.
 • Widgeter på Hjem-skjermen og låseskjermen viser kveldens middag.
 
 OPPSKRIFTENE DERES
@@ -82,7 +82,7 @@ PRIVAT SOM STANDARD
 Ingen konto, ingen reklame og ingen sporing. Planene og oppskriftene ligger på telefonen.
 ```
 
-### English (2,027 characters)
+### English (2,051 characters)
 
 ```
 Dinner is decided before anyone asks.
@@ -104,7 +104,7 @@ RULES IN YOUR OWN WORDS
 THE SHOPPING LIST IS READY
 • Ingredients from the whole week are combined, scaled to how many are eating and sorted by aisle.
 • Salt, oil and other staples stay off the list. What you already have is set aside.
-• Share the list, or send it to Reminders.
+• Share the list, send it to Bring! or put it in Reminders.
 
 REMINDERS THAT DON'T NAG
 • At most one notification a day: tonight's dinner, when to start cooking, shopping day, and when something needs to come out of the freezer.
@@ -113,7 +113,7 @@ REMINDERS THAT DON'T NAG
 FOR THE WHOLE FAMILY
 • Who is eating, what each person likes, and who is cooking.
 • Kids view: children see the week's dinners and can wish for a dish.
-• Kitchen mode on iPad: the week and the recipe in view on the counter.
+• Kitchen mode on iPad: the week and the shopping list in view on the counter.
 • Home Screen and Lock Screen widgets show tonight's dinner.
 
 YOUR RECIPES
@@ -126,9 +126,10 @@ PRIVATE BY DEFAULT
 No account, no ads and no tracking. Your plans and recipes stay on your phone.
 ```
 
-Not mentioned on purpose: online recipe reading (off by default and needs the service),
-Send to Bring! (needs the service), iCloud household sharing (hidden), community (hidden).
-Add them to the listing only in the release that turns them on.
+Send to Bring! is in the listing from 0.8.0: the service it needs is live and set in the build.
+Not mentioned on purpose: online recipe reading (off by default, and the listing already says
+recipes can be added from a link, a photo or text), iCloud household sharing (hidden), community
+(hidden). Add those to the listing only in the release that turns them on.
 
 ## Keywords (≤ 100, comma-separated, no spaces after commas)
 
@@ -174,7 +175,7 @@ device.
 | 5 | Familie tab with members and tastes, or the kids view with a wish | Hele familien er med | The whole family has a say |
 | 6 | Home Screen and Lock Screen widgets with tonight's dinner | Kveldens middag, rett på skjermen | Tonight's dinner, right on your screen |
 | 7 | Notification "I kveld: Taco" with "Vi lagde den" | Ett varsel om dagen, ikke mer | One reminder a day, no more |
-| 8 (iPad) | Kitchen board on iPad, week and recipe side by side | Kjøkkenmodus på iPad | Kitchen mode on iPad |
+| 8 (iPad) | Kitchen board on iPad: the week's seven days with the shopping list and the children's wishes beside them | Kjøkkenmodus på iPad | Kitchen mode on iPad |
 
 Frames 5, 6 and 8 depend on phase 4–5 work; see below. Use real rendered screens from a
 simulator or device, not mockups.
@@ -187,12 +188,14 @@ Paste into App Review Information → Notes:
 Meal Shuffler needs no account and no login. Everything can be tried on a fresh install:
 
 1. Onboarding: swipe a few dinners left/right, then tap Shuffle to get the first week. Allow notifications when asked to see reminders.
-2. Week tab: tap Shuffle, swipe a day to lock it, tap a day to pick a dish.
+2. Week tab: tap Shuffle, tap the lock on a day to keep it, tap a day to pick a dish.
 3. Rules: Family tab → "Write your first rule" / "All rules". Type "fish on Tuesday" or "max 30 minutes on weekdays" (English or Norwegian). The app shows how it read the rule before saving.
 4. Shop tab: the shopping list is built from the week.
 5. Meals tab: "+" adds a recipe from a link, pasted text, a photo or by hand. Recipes are read on the device.
 
-Online recipe reading (sending an imported recipe to our server, which uses Anthropic's Claude) is OFF by default and is not configured in this build, so no recipe content leaves the device. When it is configured, Family tab → gear (Settings) → Recipe imports shows a switch that asks for consent before anything is sent.
+Online recipe reading (sending an imported recipe to our server, which uses Anthropic's Claude) is OFF by default, so no recipe content leaves the device until it is turned on. To test it, open Family → gear (Settings) → Recipe imports, turn on Read recipes online, accept the prompt, then import any recipe link.
+
+"Send the list to Bring!" (Shop tab → share button) opens the Bring! app with the shopping list; the app asks first, because the list passes through our server on the way.
 
 iCloud household sharing and the community feature are disabled in this build and not visible.
 
@@ -201,9 +204,9 @@ Background App Refresh is used only to turn the week over and reschedule local r
 Privacy policy: <privacy URL>. Support: <support URL>.
 ```
 
-If the Worker is deployed and `RECIPE_SERVICE_BASE_URL` is set for the submitted build,
-replace the "not configured" sentence with: "To test it, open Family → gear (Settings) → Recipe imports,
-turn on Read recipes online, accept the prompt, then import any recipe link."
+The notes above describe a build with `RECIPE_SERVICE_BASE_URL` set, which is every build from
+0.7.1. For a build made with it empty, say instead that online reading and Bring! are not
+configured in the build and no recipe content can leave the device.
 
 Add a line for each permission the submitted build asks for (camera for scanning, photo
 library for saving the week image, Reminders for exporting the list, and Calendar if busy

@@ -61,7 +61,7 @@ extension AppStore {
     func addUseUpRule(for raw: String, nextWeek: Bool = false) -> RuleAdditionOutcome {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let matcher = useUpMatcher(for: trimmed) else {
-            return .impossible(L10n.string("Type an ingredient to use up."))
+            return .impossible(reason: L10n.string("Type an ingredient to use up."))
         }
         let targetWeek = nextWeek ? WeekAnchor.startOfNextWeek(after: plan.startDate) : plan.startDate
         var rule = PlanningRule(

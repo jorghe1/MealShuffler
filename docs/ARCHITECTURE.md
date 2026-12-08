@@ -1,6 +1,6 @@
 # Architecture
 
-How Meal Shuffler is put together, as of 0.8.0. Written against the code on
+How Meal Shuffler is put together, as of 0.9.0. Written against the code on
 `claude/phase-1-3`; when this file and the code disagree, the code wins and this file is out of
 date. Product behaviour is in [README.md](../README.md), the design system in
 [DESIGN.md](../DESIGN.md), status and backlog in [ROADMAP.md](ROADMAP.md).
@@ -8,7 +8,7 @@ date. Product behaviour is in [README.md](../README.md), the design system in
 ## Targets
 
 Defined in [`project.yml`](../project.yml) (XcodeGen). iOS 17+, Swift 5 language mode, no
-third-party dependencies. `MARKETING_VERSION` is 0.8.0.
+third-party dependencies. `MARKETING_VERSION` is 0.9.0.
 
 | Target | Type | Bundle id | Compiles |
 | --- | --- | --- | --- |
@@ -51,10 +51,10 @@ MealShuffler/
                  "We cooked this" button) and CookingTimerAttributes (the Live Activity)
   Models/        Codable value types: Meal, WeeklyPlan, PlanningRule, Household,
                  HouseholdTools, MealFeedback, Weekday, WeekAnchor, IngredientVocabulary,
-                 WidgetSummary, Community
+                 WidgetSummary, Community, SyncEntities (ADR 0001 foundation)
   Data/          SampleMeals (the 40 built-in dinners)
-  Services/      planning, reminders, import, sharing, persistence, export (no SwiftUI views,
-                 except DeviceBackupView and CloudSharingView which live beside their services)
+  Services/      planning, GroceryListBuilder, reminders, import, sharing, persistence,
+                 export, EntityStoreMigration, GroceryPriceService (optional Kassalapp)
   Store/         AppStore.swift: the single observable store. Extensions by area:
                  AppStore+Family (who cooks, kids view, wishes, the dinner year),
                  +Library (collections), +Household (removing one member or rule),
@@ -74,7 +74,7 @@ from `RootView`.
 ## State flow
 
 ```
-View ──calls──▶ AppStore (@MainActor, @Published fields)
+View ──calls──▶ AppStore (@MainActor, @Observable)
                    │ didSet → save()  (400 ms debounce; flushPendingWrites() on background)
                    ▼
                writeState() → AppStateRepository.saveOrThrow(AppStateSnapshot)
@@ -205,8 +205,10 @@ Every path ends in the recipe editor with a draft marked for review.
 - **The Worker** (`server/`, Cloudflare Worker `mealshuffler-extract`). `POST
   /v1/recipes/extract` calls Anthropic's API with a fixed schema. Guarded by JSON-only
   requests, per-install and per-IP rate limits, a daily model-call budget in a Durable Object
-  (`MODEL_BUDGET`, `DAILY_MODEL_CALL_LIMIT`), and SSRF checks on every redirect hop. It stores
-  nothing and logs only route, status and duration. It also serves the share landing pages
+  (`MODEL_BUDGET`, `DAILY_MODEL_CALL_LIMIT`), optional KV caching of public URL extractions
+  (`RECIPE_CACHE`, 7-day TTL), graceful per-ingredient repair + `confidence: "low"` flagging
+  on minor amount glitches, and SSRF checks on every redirect hop. It stores nothing about users
+  and logs only route, status and duration. It also serves the share landing pages
   (`/s/rules`, `/s/recipes`), `/v1/bring/list` for Bring!, and `/privacy` and `/support`.
   Deployed since 12 October 2026 (workers.dev for now) and running Haiku 5.5. Details in
   [server/README.md](../server/README.md).

@@ -58,7 +58,9 @@ struct FamilyView: View {
             wishesSection
 
             Section {
-                kidsViewEntry
+                if showsKidsView {
+                    kidsViewEntry
+                }
                 // A landscape iPad screen; on a phone it was one more row nobody would use.
                 if UIDevice.current.userInterfaceIdiom == .pad {
                     Button { showingBoard = true } label: {
@@ -72,7 +74,9 @@ struct FamilyView: View {
             } header: {
                 Text("Together")
             } footer: {
-                Text("The kids view lets a child see the week, vote on dishes and wish for one. Leaving it needs the phone's code.")
+                if showsKidsView {
+                    Text("The kids view lets a child see the week, vote on dishes and wish for one. Leaving it needs the phone's code.")
+                }
             }
 
             if FeatureFlags.householdSyncEnabled || FeatureFlags.communityEnabled {
@@ -161,6 +165,11 @@ struct FamilyView: View {
         } footer: {
             Text("Portions and shopping follow the usual number. Someone away by their home pattern is taken off that day; guests are added on the day itself.")
         }
+    }
+
+    /// Hidden for a solo household unless a child member exists.
+    private var showsKidsView: Bool {
+        store.household.members.count > 1 || store.household.members.contains(where: { $0.role == .child })
     }
 
     /// The kids view is a child's: it offers the children, or everyone if nobody is marked as one.

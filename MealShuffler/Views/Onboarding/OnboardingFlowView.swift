@@ -44,6 +44,7 @@ struct OnboardingFlowView: View {
 }
 
 private struct WelcomeStepView: View {
+    @Environment(AppStore.self) private var store
     let next: () -> Void
     @ScaledMetric(relativeTo: .largeTitle) private var heroSize: CGFloat = 112
 
@@ -80,6 +81,27 @@ private struct WelcomeStepView: View {
                     .font(.title3)
                     .foregroundStyle(AppTheme.muted)
                     .lineSpacing(5)
+            }
+
+            VStack(alignment: .leading, spacing: AppTheme.Space.s) {
+                Text("How many usually eat dinner?")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.ink)
+                HStack(spacing: AppTheme.Space.s) {
+                    ForEach([1, 2, 3, 4, 5], id: \.self) { count in
+                        let isSelected = count == 5 ? store.householdSize >= 5 : store.householdSize == count
+                        Button {
+                            store.setHouseholdSize(count)
+                        } label: {
+                            Text(count == 5 ? "5+" : "\(count)")
+                                .frame(maxWidth: .infinity)
+                                .chipStyle(selected: isSelected)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("onboarding.size.\(count)")
+                        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+                    }
+                }
             }
 
             Spacer()

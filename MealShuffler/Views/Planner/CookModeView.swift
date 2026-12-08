@@ -244,32 +244,40 @@ struct CookModeView: View {
             if !gathered.isEmpty {
                 Toggle("Show gathered ingredients", isOn: $showGathered)
             }
-            ForEach(meal.ingredients.filter { showGathered || !gathered.contains($0.id) }) { ingredient in
-                Button {
-                    // Animated, so a ticked ingredient visibly leaves rather than the list
-                    // jumping under the next tap.
-                    withAnimation(reduceMotion ? nil : .snappy) {
-                        if gathered.contains(ingredient.id) { gathered.remove(ingredient.id) }
-                        else { gathered.insert(ingredient.id) }
-                    }
-                } label: {
-                    HStack(spacing: 11) {
-                        Image(systemName: gathered.contains(ingredient.id) ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(gathered.contains(ingredient.id) ? AppTheme.accent : AppTheme.muted.opacity(0.45))
-                        Text(ingredient.name)
-                            .foregroundStyle(AppTheme.ink)
-                            .strikethrough(gathered.contains(ingredient.id))
-                        Spacer()
-                        // Scaled to the servings actually being cooked, not the recipe's default.
-                        Text(ingredient.amountText(scale: scale))
-                            .font(.subheadline).foregroundStyle(AppTheme.muted)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+            let visible = meal.ingredients.filter { showGathered || !gathered.contains($0.id) }
+            ForEach(visible.groupedBySection()) { group in
+                if let sectionTitle = group.title {
+                    Text(sectionTitle)
+                        .eyebrowStyle(color: AppTheme.muted)
+                        .padding(.top, group.index == 0 ? 0 : AppTheme.Space.s)
                 }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(gathered.contains(ingredient.id) ? [.isButton, .isSelected] : [.isButton])
+                ForEach(group.ingredients) { ingredient in
+                    Button {
+                        // Animated, so a ticked ingredient visibly leaves rather than the list
+                        // jumping under the next tap.
+                        withAnimation(reduceMotion ? nil : .snappy) {
+                            if gathered.contains(ingredient.id) { gathered.remove(ingredient.id) }
+                            else { gathered.insert(ingredient.id) }
+                        }
+                    } label: {
+                        HStack(spacing: 11) {
+                            Image(systemName: gathered.contains(ingredient.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(gathered.contains(ingredient.id) ? AppTheme.accent : AppTheme.muted.opacity(0.45))
+                            Text(ingredient.name)
+                                .foregroundStyle(AppTheme.ink)
+                                .strikethrough(gathered.contains(ingredient.id))
+                            Spacer()
+                            // Scaled to the servings actually being cooked, not the recipe's default.
+                            Text(ingredient.amountText(scale: scale))
+                                .font(.subheadline).foregroundStyle(AppTheme.muted)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(gathered.contains(ingredient.id) ? [.isButton, .isSelected] : [.isButton])
+                }
             }
         }
         .padding(AppTheme.Space.l)

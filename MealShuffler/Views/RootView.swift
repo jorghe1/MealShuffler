@@ -3,7 +3,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppStore.self) private var store
-    @EnvironmentObject private var router: AppRouter
+    @Environment(AppRouter.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var cloud = CloudHouseholdSync.shared
     @State private var showingCloud = false
@@ -91,9 +91,10 @@ struct RootView: View {
 /// preferences are opened a few times a year -- and rules live with the family, while the Week
 /// screen shows the active ones as chips right where they shape the week.
 private struct MainTabView: View {
-    @EnvironmentObject private var router: AppRouter
+    @Environment(AppRouter.self) private var router
 
     var body: some View {
+        @Bindable var router = router
         TabView(selection: $router.tab) {
             NavigationStack { WeekPlanView() }
                 .tabItem { Label("Week", systemImage: "calendar") }

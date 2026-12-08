@@ -100,6 +100,39 @@ struct Ingredient: Identifiable, Codable, Hashable {
     }
 }
 
+/// Contiguous ingredients sharing a recipe section heading (e.g., "Sauce", "Filling").
+struct IngredientSectionGroup: Identifiable, Hashable {
+    let index: Int
+    let title: String?
+    let ingredients: [Ingredient]
+    var id: String { "\(index)-\(title ?? "")" }
+}
+
+extension Array where Element == Ingredient {
+    /// Groups contiguous ingredients by their trimmed non-empty `section`.
+    /// When no ingredient specifies a section, returns a single untitled group.
+    func groupedBySection() -> [IngredientSectionGroup] {
+        guard !isEmpty else { return [] }
+        var groups: [IngredientSectionGroup] = []
+        var currentTitle: String?
+        var currentItems: [Ingredient] = []
+        for ingredient in self {
+            let trimmed = ingredient.section?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalized = (trimmed?.isEmpty == true) ? nil : trimmed
+            if !currentItems.isEmpty && normalized != currentTitle {
+                groups.append(IngredientSectionGroup(index: groups.count, title: currentTitle, ingredients: currentItems))
+                currentItems = []
+            }
+            currentTitle = normalized
+            currentItems.append(ingredient)
+        }
+        if !currentItems.isEmpty {
+            groups.append(IngredientSectionGroup(index: groups.count, title: currentTitle, ingredients: currentItems))
+        }
+        return groups
+    }
+}
+
 enum MealSource: Codable, Hashable {
     case builtIn
     case manual

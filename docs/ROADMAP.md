@@ -59,6 +59,57 @@ backend required, recipe service and iCloud sharing off.
 Decisions, the import model choice, the launch checklist and what comes later are collected
 in [PRODUCT_DIRECTION.md](PRODUCT_DIRECTION.md).
 
+## Added in 0.9.0
+
+Full **Proven · Better · New** pass over the app and Worker: UX polish, new daily-magic
+features, architectural cleanup, and optional zero-cost foundations for the multi-week bets.
+
+- **New — 1-tap leftovers ("Cook double for tomorrow").** One tap in the day sheet doubles
+  today's servings for tomorrow's diners, sets tomorrow to leftovers from today, locks both,
+  rescales the shopping list, and supports undo.
+- **New — "Use up what's in the fridge" (`UseUpSheet`).** Accessible directly from the Week
+  rule strip and from House rules: type or pick an ingredient, preview matching library
+  dinners, pick one onto a day, or add a one-week-only soft rule and shuffle.
+- **Better — UI, UX & dark mode.** Fixed dark-mode swipe contrast on `"Already have it"` in
+  the shopping list (`AppTheme.swipeAction`); rendered extracted `Ingredient.section` headers
+  in recipe detail and cook mode; displayed hands-on `activeMinutes` in recipe detail; added a
+  `"Start cooking"` action bar inside tonight's recipe sheet; moved the household-size selector
+  to Step 1 of onboarding so solo `"du"` copy works from launch; showed rule chips and
+  explanations on Next Week too; added a `"Plan next week"` bridge once this week is finished;
+  added a confirmation dialog to `"Discard next week"`; removed the opaque `"Something
+  cheaper"` swap until real store prices ship; hid Kids view and attendance toggles for solo
+  households; scaled & cancelled shuffle haptics cleanly.
+- **Better — Architecture & Worker.** Migrated `AppRouter` to `@Observable`; extracted
+  `MealDetailView.swift` and `GroceryListBuilder.swift`; memoized per-week rules and
+  `matchContext` in `WeekPlanView`; softened Worker ingredient validation so minor amount
+  glitches clamp and flag `confidence: "low"` instead of throwing `502`; added optional
+  `RECIPE_CACHE` KV caching (7-day TTL, stripped tracking params) and cookbook photo fixture
+  support in `server/eval/run-eval.mjs`.
+- **Multi-week foundations (optional, off by default, zero cost until configured):**
+  - **ADR 0001 Entity Sync foundation (`FeatureFlags.entitySyncEnabled = false`):**
+    `SyncEntities.swift` (`HLC`, `EntityMeta`, date-keyed `SyncPlanDay`, `SyncShoppingMark`,
+    `SyncFlagRecord`, `SyncFreezerUse`, `EntityMergePolicy`) and `EntityStoreMigration.swift`
+    (`EntityExporter`, `DeterministicWeekRollover`), backed by `EntitySyncFoundationTests`.
+  - **Kassalapp Norwegian store pricing (`FeatureFlags.storePricesEnabled = false`):**
+    Worker `POST /v1/prices/estimate` (`server/src/prices.ts`, gated on `KASSALAPP_API_TOKEN` +
+    optional `PRICE_CACHE` KV, returns `503 prices_unavailable` when unset) and iOS
+    `GroceryPriceService.swift` + optional `GroceryListView` summary row.
+  - **Optional App Attest header gate** (`APP_ATTEST_REQUIRED`) on the Worker.
+
+### Check on a device (0.9.0)
+
+- [ ] Onboarding Step 1: pick `1` person and confirm solo Norwegian copy (`du/mine`) appears
+      through onboarding and the first week is sized for 1.
+- [ ] Week tab: `"Use up"` chip opens the fridge sheet, shows matching dinners, adds a
+      this-week rule and shuffles; Next Week shows its active rule chips and explanations.
+- [ ] Day sheet: `"Cook double for <tomorrow>"` locks both days, updates tomorrow to leftovers,
+      scales shopping quantities, and undoes cleanly.
+- [ ] Recipe detail & Cook mode: recipes with ingredient sections show section headings;
+      recipes with hands-on time show `"X min aktiv · Y min totalt"`; tonight's recipe sheet
+      shows `"Start cooking"`.
+- [ ] Shopping list in dark mode: `"Already have it"` swipe action has high-contrast white on
+      dark green.
+
 ## Added in 0.8.0
 
 The follow-up to the November audit ([history/AUDIT_2026-11-14.md](history/AUDIT_2026-11-14.md)):

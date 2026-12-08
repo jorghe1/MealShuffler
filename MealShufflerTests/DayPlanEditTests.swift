@@ -173,4 +173,87 @@ final class DayPlanEditTests: XCTestCase {
         context.setAttending(false, member: only, among: [only])
         XCTAssertEqual(context.diners, 1)
     }
+
+    // MARK: - Cook double & Use up
+
+    func testCookDoubleForTomorrowDoublesTodayAndSetsLeftoversTomorrow() throws {
+        let store = try makeStore()
+        let ordered = Weekday.ordered()
+        let today = ordered[0]
+        let tomorrow = ordered[1]
+        let taco = try XCTUnwrap(store.meals.first { $0.tags.contains(.taco) })
+        store.setMeal(taco, on: today)
+        let tomorrowDiners = store.context(for: tomorrow).diners
+        let originalServings = store.plan[today]?.servings
+
+        XCTAssertTrue(store.canCookDoubleForTomorrow(on: today))
+        XCTAssertTrue(store.cookDoubleForTomorrow(on: today))
+
+        XCTAssertEqual(store.plan[today]?.mealID, taco.id)
+        XCTAssertEqual(store.plan[today]?.isLocked, true)
+        XCTAssertEqual(store.context(for: today).extraServings, tomorrowDiners)
+        XCTAssertEqual(store.plan[today]?.servings, store.context(for: today).cookedServings)
+        XCTAssertEqual(store.plan[tomorrow]?.kind, .leftovers(sourceDay: today))
+        XCTAssertEqual(store.plan[tomorrow]?.mealID, taco.id)
+        XCTAssertEqual(store.plan[tomorrow]?.isLocked, true)
+        XCTAssertNotNil(store.confirmation)
+
+        store.undoLastChange()
+        XCTAssertEqual(store.plan[today]?.servings, originalServings)
+    }
+
+    func testCookDoubleForTomorrowReturnsFalseOnLastDayOfWeek() throws {
+        let store = try makeStore()
+        let lastDay = try XCTUnwrap(Weekday.ordered().last)
+        XCTAssertFalse(store.canCookDoubleForTomorrow(on: lastDay))
+        XCTAssertFalse(store.cookDoubleForTomorrow(on: lastDay))
+    }
+
+    func testUseUpRuleAddsExpiringPreferredRuleAndFindsMatchingMeals() throws {
+        let store = try makeStore()
+        let salmonMeals = store.mealsUsingUp("laks")
+        XCTAssertFalse(salmonMeals.isEmpty, "Built-in library has salmon dinners")
+
+        let outcome = store.addUseUpRule(for: "laks")
+        guard case .added = outcome else {
+            return XCTFail("Expected use-up rule to be added, got \(outcome)")
+        }
+        let added = try XCTUnwrap(store.rules.last)
+        XCTAssertEqual(added.strength, .preferred)
+        XCTAssertEqual(added.expiresAfter, store.plan.startDate)
+        XCTAssertTrue(added.isActive(inWeek: store.plan.startDate))
+        let nextStart = WeekAnchor.startOfNextWeek(after: store.plan.startDate)
+        XCTAssertFalse(added.isActive(inWeek: nextStart), "One-week use-up rule expires next week")
+    }
+
+    func testNextWeekExplanationWorksForNextWeekDays() throws {
+        let store = try makeStore()
+        store.planNextWeek()
+        let next = try XCTUnwrap(store.nextWeekPlan)
+        let day = try XCTUnwrap(Weekday.ordered().first { next[$0]?.kind == .meal && next[$0]?.mealID != nil })
+        XCTAssertNotNil(store.explanation(for: day, nextWeek: true))
+    }
+
+    func testIngredientGroupedBySectionPreservesOrderAndUntitledGroups() {
+        let plain = [
+            Ingredient(name: "Pasta", quantity: 400, unit: "g", aisle: .pantry),
+            Ingredient(name: "Salt", quantity: 1, unit: "ts", aisle: .pantry),
+        ]
+        let flatGroups = plain.groupedBySection()
+        XCTAssertEqual(flatGroups.count, 1)
+        XCTAssertNil(flatGroups[0].title)
+        XCTAssertEqual(flatGroups[0].ingredients.count, 2)
+
+        var sauceA = Ingredient(name: "Tomat", quantity: 400, unit: "g", aisle: .pantry)
+        sauceA.section = "Saus"
+        var sauceB = Ingredient(name: "Hvitløk", quantity: 2, unit: "fedd", aisle: .produce)
+        sauceB.section = "Saus"
+        var topping = Ingredient(name: "Parmesan", quantity: 50, unit: "g", aisle: .dairy)
+        topping.section = "Topping"
+
+        let sectioned = [sauceA, sauceB, topping].groupedBySection()
+        XCTAssertEqual(sectioned.map(\.title), ["Saus", "Topping"])
+        XCTAssertEqual(sectioned[0].ingredients.count, 2)
+        XCTAssertEqual(sectioned[1].ingredients.count, 1)
+    }
 }

@@ -10,7 +10,7 @@ import SwiftUI
 /// on one screen, and next week is a switch at the top rather than a link at the bottom.
 struct WeekPlanView: View {
     @Environment(AppStore.self) private var store
-    @EnvironmentObject private var router: AppRouter
+    @Environment(AppRouter.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(ShakeToShuffle.enabledKey) private var shakeToShuffle = true
 
@@ -20,6 +20,8 @@ struct WeekPlanView: View {
     @State private var spins: [Weekday: Int] = [:]
     @State private var nextSpins: [Weekday: Int] = [:]
     @State private var lastCookedSession: CookingSession?
+    @State private var shuffleRhythmTask: Task<Void, Never>?
+    @State private var confirmingDiscardNextWeek = false
 
     /// Which meal is being cooked, and for which day, so the "we cooked this" at the end
     /// lands on the right entry.
@@ -36,9 +38,10 @@ struct WeekPlanView: View {
         case day(Weekday, nextWeek: Bool)
         case picker(Weekday, nextWeek: Bool)
         case context(Weekday, nextWeek: Bool)
-        case recipe(Meal, servings: Double)
+        case recipe(Meal, servings: Double, cookDay: Weekday?)
         case share(nextWeek: Bool)
         case rules
+        case useUp(nextWeek: Bool)
         case photo(Meal)
 
         var id: String {
@@ -46,9 +49,10 @@ struct WeekPlanView: View {
             case .day(let day, let next): "day-\(day.rawValue)-\(next)"
             case .picker(let day, let next): "picker-\(day.rawValue)-\(next)"
             case .context(let day, let next): "context-\(day.rawValue)-\(next)"
-            case .recipe(let meal, _): "recipe-\(meal.id)"
+            case .recipe(let meal, _, _): "recipe-\(meal.id)"
             case .share(let next): "share-\(next)"
             case .rules: "rules"
+            case .useUp(let next): "useUp-\(next)"
             case .photo(let meal): "photo-\(meal.id)"
             }
         }
@@ -87,6 +91,13 @@ struct WeekPlanView: View {
         }
         .onChange(of: router.openDay) { _, day in openRequestedDay(day) }
         .onAppear { openRequestedDay(router.openDay) }
+        .onDisappear { shuffleRhythmTask?.cancel() }
+        .confirmationDialog("Discard next week?", isPresented: $confirmingDiscardNextWeek, titleVisibility: .visible) {
+            Button("Discard next week", role: .destructive) { store.discardNextWeek() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your current week stays untouched.")
+        }
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
             // Only when the week is what is on screen: the other tabs stay alive behind it.
             guard shakeToShuffle, router.tab == .week, sheet == nil, cooking == nil, !store.isGenerating else { return }
@@ -127,20 +138,21 @@ struct WeekPlanView: View {
         VStack(alignment: .leading, spacing: AppTheme.Space.s) {
             Text(WeekAnchor.label(forWeekStarting: displayedWeekStart))
                 .font(.subheadline).foregroundStyle(AppTheme.muted)
-            Picker("Week", selection: $router.showsNextWeek) {
+            Picker("Week", selection: Bindable(router).showsNextWeek) {
                 Text("This week").tag(false)
                 Text(store.nextWeekPlan == nil ? L10n.string("Next week · empty") : L10n.string("Next week")).tag(true)
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("week.weekPicker")
-            if !router.showsNextWeek { ruleChips }
+            ruleChips
         }
     }
 
     /// The rules, shown where they do their work. Tapping one opens them all.
     private var ruleChips: some View {
-        let active = store.rules.filter { $0.isActive(inWeek: store.plan.startDate) }
-        let blocked = Set(store.blockingConflicts.compactMap(\.ruleID))
+        let active = store.rules.filter { $0.isActive(inWeek: displayedWeekStart) }
+        let conflicts = router.showsNextWeek ? store.nextWeekConflicts : store.blockingConflicts
+        let blocked = Set(conflicts.compactMap(\.ruleID))
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: AppTheme.Space.s) {
                 ForEach(active) { rule in
@@ -158,6 +170,18 @@ struct WeekPlanView: View {
                     .buttonStyle(.plain)
                     .accessibilityHint(L10n.string("Opens your rules"))
                 }
+                Button { sheet = .useUp(nextWeek: router.showsNextWeek) } label: {
+                    Label("Use up", systemImage: "refrigerator")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, AppTheme.Space.m)
+                        .frame(minHeight: 34)
+                        .background(AppTheme.raised)
+                        .foregroundStyle(AppTheme.ink)
+                        .clipShape(Capsule())
+                        .chipHitArea()
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("week.useUp")
                 Button { sheet = .rules } label: {
                     Label(active.isEmpty ? L10n.string("Add a rule") : L10n.string("Rules"), systemImage: "plus")
                         .font(.footnote.weight(.semibold))
@@ -203,16 +227,23 @@ struct WeekPlanView: View {
     // MARK: - This week
 
     @ViewBuilder private var thisWeekSections: some View {
+        let activeRules = store.rules.filter { $0.isActive(inWeek: store.plan.startDate) }
+        let matchContext = store.matchContextForWeek(store.plan.startDate)
         if let today = todayItem {
             Section {
                 TonightCard(
                     day: today.day,
                     item: today.item,
                     meal: today.meal,
-                    badge: badge(for: today.day, item: today.item, meal: today.meal, plan: store.plan),
+                    badge: badge(for: today.day, item: today.item, meal: today.meal, rules: activeRules, context: matchContext),
                     cook: store.cook(for: today.day)?.displayName,
                     isCompleted: store.isCompleted(on: today.day),
-                    openRecipe: { if let meal = today.meal { sheet = .recipe(meal, servings: today.item.effectiveServings) } },
+                    openRecipe: {
+                        if let meal = today.meal {
+                            let canCook = today.item.kind == .meal && !store.isCompleted(on: today.day)
+                            sheet = .recipe(meal, servings: today.item.effectiveServings, cookDay: canCook ? today.day : nil)
+                        }
+                    },
                     startCooking: {
                         if let meal = today.meal {
                             let session = CookingSession(meal: meal, day: today.day, servings: today.item.effectiveServings,
@@ -239,7 +270,7 @@ struct WeekPlanView: View {
 
         Section {
             ForEach(Weekday.ordered()) { day in
-                dayRow(day, in: store.plan, nextWeek: false)
+                dayRow(day, in: store.plan, nextWeek: false, activeRules: activeRules, matchContext: matchContext)
             }
         } footer: {
             VStack(alignment: .leading, spacing: AppTheme.Space.s) {
@@ -262,6 +293,8 @@ struct WeekPlanView: View {
 
     @ViewBuilder private var nextWeekSections: some View {
         if let plan = store.nextWeekPlan {
+            let activeRules = store.rules.filter { $0.isActive(inWeek: plan.startDate) }
+            let matchContext = store.matchContextForWeek(plan.startDate)
             if !store.nextWeekConflicts.isEmpty {
                 Section {
                     PlanConflictView(conflicts: store.nextWeekConflicts, nextWeek: true)
@@ -271,14 +304,14 @@ struct WeekPlanView: View {
             }
             Section {
                 ForEach(Weekday.ordered()) { day in
-                    dayRow(day, in: plan, nextWeek: true)
+                    dayRow(day, in: plan, nextWeek: true, activeRules: activeRules, matchContext: matchContext)
                 }
             } footer: {
                 Text("This plan takes over automatically when the week turns. Your current week is untouched.")
                     .font(.caption)
             }
             Section {
-                Button(role: .destructive) { store.discardNextWeek() } label: {
+                Button(role: .destructive) { confirmingDiscardNextWeek = true } label: {
                     Text("Discard next week").frame(maxWidth: .infinity)
                 }
             }
@@ -301,7 +334,13 @@ struct WeekPlanView: View {
 
     // MARK: - Days
 
-    private func dayRow(_ day: Weekday, in plan: WeeklyPlan, nextWeek: Bool) -> some View {
+    private func dayRow(
+        _ day: Weekday,
+        in plan: WeeklyPlan,
+        nextWeek: Bool,
+        activeRules: [PlanningRule],
+        matchContext: MealMatcher.MatchContext
+    ) -> some View {
         let item = plan[day]
         let meal = item.flatMap { $0.freezerBatch?.recipe ?? $0.mealID.flatMap { store.meal(id: $0) } }
         let date = plan.date(for: day)
@@ -320,7 +359,7 @@ struct WeekPlanView: View {
                     date: date,
                     item: item,
                     meal: meal,
-                    badge: item.flatMap { badge(for: day, item: $0, meal: meal, plan: plan) },
+                    badge: item.flatMap { badge(for: day, item: $0, meal: meal, rules: activeRules, context: matchContext) },
                     isToday: !nextWeek && Calendar.current.isDateInToday(date),
                     isDimmed: isPast || isCompleted,
                     isCompleted: isCompleted,
@@ -372,9 +411,14 @@ struct WeekPlanView: View {
     }
 
     /// The rule that put this dinner here, in the household's own words.
-    private func badge(for day: Weekday, item: PlannedMeal, meal: Meal?, plan: WeeklyPlan) -> String? {
-        let active = store.rules.filter { $0.isActive(inWeek: plan.startDate) }
-        return WeekPosterContent.badge(for: day, item: item, meal: meal, rules: active, context: store.matchContext)
+    private func badge(
+        for day: Weekday,
+        item: PlannedMeal,
+        meal: Meal?,
+        rules: [PlanningRule],
+        context: MealMatcher.MatchContext
+    ) -> String? {
+        WeekPosterContent.badge(for: day, item: item, meal: meal, rules: rules, context: context)
     }
 
     private func toggleLock(_ day: Weekday, nextWeek: Bool) {
@@ -441,6 +485,25 @@ struct WeekPlanView: View {
                 .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
                 .padding(.bottom, AppTheme.Space.m)
                 .accessibilityIdentifier("week.allLocked")
+        } else if !nextWeek, store.nextWeekPlan == nil {
+            // Once the last dinner of this week is done, bridge straight into next week.
+            Button {
+                router.showsNextWeek = true
+                shuffle()
+            } label: {
+                Label("Plan next week", systemImage: "calendar.badge.plus")
+                    .font(.headline)
+                    .padding(.horizontal, AppTheme.Space.xl)
+                    .frame(minHeight: 50)
+                    .background(AppTheme.accent)
+                    .foregroundStyle(AppTheme.onAccent)
+                    .clipShape(Capsule())
+                    .shadow(color: AppTheme.accent.opacity(0.3), radius: 12, y: 6)
+            }
+            .buttonStyle(.plain)
+            .disabled(store.isGenerating)
+            .padding(.bottom, AppTheme.Space.m)
+            .accessibilityIdentifier("week.planNextWeek")
         }
     }
 
@@ -459,33 +522,44 @@ struct WeekPlanView: View {
     /// immediate; the draw takes a fraction of the time the reels take to settle.
     private func shuffle() {
         Haptics.shuffle()
-        playShuffleRhythm()
         if router.showsNextWeek {
+            var spinning = 0
             for day in Weekday.ordered() where store.nextWeekPlan?[day]?.isLocked != true {
                 nextSpins[day, default: 0] += 1
+                spinning += 1
             }
+            playShuffleRhythm(spinningDays: spinning)
             Task { await store.generateInBackground(nextWeek: true) }
         } else {
             let today = Calendar.current.startOfDay(for: .now)
+            var spinning = 0
             for day in Weekday.ordered() {
                 let isFixed = store.plan[day]?.isLocked == true || store.isCompleted(on: day)
                     || store.plan.date(for: day) < today
-                if !isFixed { spins[day, default: 0] += 1 }
+                if !isFixed {
+                    spins[day, default: 0] += 1
+                    spinning += 1
+                }
             }
+            playShuffleRhythm(spinningDays: spinning)
             Task { await store.generateInBackground() }
         }
     }
 
     /// Light ticks while the reels roll, then a success when the last day has landed --
-    /// roughly the length of the longest reel. Every landing in between taps on its own.
-    private func playShuffleRhythm() {
-        guard !reduceMotion else { return }
-        Task { @MainActor in
-            for _ in 0..<9 {
+    /// scaled to the number of spinning days and cancelled if the screen leaves.
+    private func playShuffleRhythm(spinningDays: Int) {
+        shuffleRhythmTask?.cancel()
+        guard !reduceMotion, spinningDays > 0 else { return }
+        let ticks = min(9, max(3, spinningDays + 2))
+        shuffleRhythmTask = Task { @MainActor in
+            for _ in 0..<ticks {
                 Haptics.tick()
                 try? await Task.sleep(for: .milliseconds(115))
+                if Task.isCancelled { return }
             }
             try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
             Haptics.success()
         }
     }
@@ -510,10 +584,36 @@ struct WeekPlanView: View {
             }
             .environment(store)
             .presentationDetents([.medium, .large])
-        case .recipe(let meal, let servings):
-            MealDetailView(meal: meal, initialServings: servings).presentationDetents([.medium, .large])
+        case .recipe(let meal, let servings, let cookDay):
+            MealDetailView(
+                meal: meal,
+                initialServings: servings,
+                actions: cookDay.map { day in
+                    AnyView(
+                        Button {
+                            sheet = nil
+                            let session = CookingSession(meal: meal, day: day, servings: servings, date: store.plan.date(for: day))
+                            lastCookedSession = session
+                            cooking = session
+                        } label: {
+                            Label("Start cooking", systemImage: "flame")
+                        }
+                        .buttonStyle(.primary)
+                        .padding(.horizontal, AppTheme.Space.screen)
+                        .padding(.vertical, AppTheme.Space.s)
+                        .background(AppTheme.background)
+                    )
+                }
+            )
+            .presentationDetents([.medium, .large])
         case .share(let nextWeek):
             WeekShareView(nextWeek: nextWeek).environment(store)
+        case .useUp(let nextWeek):
+            UseUpSheet(nextWeek: nextWeek) {
+                shuffle()
+            }
+            .environment(store)
+            .presentationDetents([.medium, .large])
         case .photo(let meal):
             DinnerPhotoSheet(meal: meal).environment(store)
                 .presentationDetents([.medium, .large])
@@ -534,13 +634,21 @@ struct WeekPlanView: View {
         let meal = item.flatMap { $0.freezerBatch?.recipe ?? $0.mealID.flatMap { store.meal(id: $0) } }
         switch action {
         case .openRecipe:
-            if let meal { sheet = .recipe(meal, servings: item?.effectiveServings ?? Double(meal.defaultServings)) }
+            if let meal {
+                let canCook = !nextWeek && item?.kind == .meal && Calendar.current.isDateInToday(store.plan.date(for: day)) && !store.isCompleted(on: day)
+                sheet = .recipe(meal, servings: item?.effectiveServings ?? Double(meal.defaultServings), cookDay: canCook ? day : nil)
+            }
         case .cook:
             sheet = nil
             if let meal, let item {
                 let session = CookingSession(meal: meal, day: day, servings: item.effectiveServings, date: store.plan.date(for: day))
                 lastCookedSession = session
                 cooking = session
+            }
+        case .cookDouble:
+            if store.cookDoubleForTomorrow(on: day, nextWeek: nextWeek) {
+                Haptics.success()
+                sheet = nil
             }
         case .choose:
             sheet = .picker(day, nextWeek: nextWeek)
@@ -891,7 +999,7 @@ private struct ReelThumbnail: View {
 /// glance, so they wait behind a tap.
 struct DaySheet: View {
     enum Action {
-        case openRecipe, cook, choose, planDay, toggleLock, toggleFavorite
+        case openRecipe, cook, cookDouble, choose, planDay, toggleLock, toggleFavorite
         case markCooked, clearCooked, notToday, notForAWhile
         case replace(MealSwapIntent)
         case swap(Weekday)
@@ -914,7 +1022,8 @@ struct DaySheet: View {
     private var canChange: Bool { !isPast && !isCompleted }
 
     /// The replacements narrower than "something else", gathered in one menu.
-    private static let narrowerIntents: [MealSwapIntent] = [.quicker, .cheaper, .favorite]
+    /// `.cheaper` stays out of the menu until recipes carry real grocery prices.
+    private static let narrowerIntents: [MealSwapIntent] = [.quicker, .favorite]
 
     var body: some View {
         NavigationStack {
@@ -933,7 +1042,7 @@ struct DaySheet: View {
                             }
                         }
                     }
-                    if !nextWeek, let explanation = store.explanation(for: day) {
+                    if let explanation = store.explanation(for: day, nextWeek: nextWeek) {
                         Label(explanation, systemImage: "sparkles")
                             .font(.footnote).foregroundStyle(AppTheme.muted)
                     }
@@ -1004,6 +1113,16 @@ struct DaySheet: View {
                         // A day gone or cooked has nothing left to plan or lock, as its row says
                         // by not showing the lock.
                         if canChange {
+                            if store.canCookDoubleForTomorrow(on: day, nextWeek: nextWeek),
+                               let tomorrow = store.nextWeekday(after: day) {
+                                Button { perform(.cookDouble) } label: {
+                                    Label(
+                                        L10n.string("Cook double for %@", tomorrow.nameInSentence),
+                                        systemImage: "arrow.3.trianglepath"
+                                    )
+                                }
+                                .accessibilityIdentifier("daySheet.cookDouble")
+                            }
                             Button { perform(.planDay) } label: { Label("Plan this day", systemImage: "slider.horizontal.3") }
                             if let item {
                                 Button { perform(.toggleLock) } label: {
@@ -1137,7 +1256,7 @@ struct DayContextEditor: View {
                         Text(L10n.string("The rule “%@” already decides this. Change it under Rules.", governingRule))
                     }
                 }
-                if context.mode != .away {
+                if context.mode != .away, store.household.members.count > 1 {
                 Section("Who is eating?") {
                     ForEach(store.household.members) { member in
                         Toggle(member.displayName, isOn: Binding(
@@ -1204,83 +1323,5 @@ struct DayContextEditor: View {
     }
     private func symbol(_ mode: DayDinnerMode) -> String {
         switch mode { case .cook: "fork.knife"; case .leftovers: "arrow.3.trianglepath"; case .away: "figure.run"; case .takeaway: "takeoutbag.and.cup.and.straw" }
-    }
-}
-
-struct MealDetailView: View {
-    @Environment(\.dismiss) private var dismiss
-    let meal: Meal
-    /// A bar pinned under the recipe, such as the library's "Add to the week".
-    private let actions: AnyView?
-    @State private var servings: Double
-    @ScaledMetric(relativeTo: .caption) private var stepCircle: CGFloat = 26
-
-    init(meal: Meal, initialServings: Double? = nil, actions: AnyView? = nil) {
-        self.meal = meal
-        self.actions = actions
-        _servings = State(initialValue: initialServings ?? Double(meal.defaultServings))
-    }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    hero
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text(meal.name).font(.system(.title, design: .rounded, weight: .bold))
-                        Text(meal.subtitle).foregroundStyle(AppTheme.muted)
-                        Label(
-                            meal.prepMinutes > 0
-                                ? L10n.string("%ld minutes · %ld servings", meal.prepMinutes, meal.defaultServings)
-                                : L10n.string("Time not specified · %ld servings", meal.defaultServings),
-                            systemImage: "clock"
-                        )
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.accent)
-                    }
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Ingredients").font(AppTheme.Typography.section)
-                        Stepper(L10n.portions(servings), value: $servings, in: 0.5...40, step: 0.5)
-                        ForEach(meal.ingredients) { ingredient in
-                            HStack {
-                                Text(ingredient.name)
-                                Spacer()
-                                Text(ingredient.amountText(scale: Double(servings) / Double(max(meal.defaultServings, 1))))
-                                    .foregroundStyle(AppTheme.muted)
-                            }
-                            Divider()
-                        }
-                    }
-                    if !meal.instructions.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Instructions").font(AppTheme.Typography.section)
-                            ForEach(Array(meal.instructions.enumerated()), id: \.offset) { index, instruction in
-                                HStack(alignment: .top, spacing: 10) {
-                                    Text("\(index + 1)").font(.caption.bold())
-                                        .frame(width: stepCircle, height: stepCircle)
-                                        .background(AppTheme.accentSoft).clipShape(Circle())
-                                    Text(instruction)
-                                }
-                            }
-                        }
-                    }
-                }.padding(20)
-            }
-            // On the scroll view itself, inside the navigation stack. Applied from outside the
-            // stack, the inset never reached the scroll view, and the last steps of the recipe
-            // sat under the bar where they could not be scrolled into view.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let actions { actions }
-            }
-            .appBackground()
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
-        }
-    }
-
-    /// Uses the imported photograph when the recipe came with one.
-    private var hero: some View {
-        MealArtwork(meal: meal)
-            .frame(height: 220)
-            .clipShape(RoundedRectangle(cornerRadius: AppTheme.heroRadius, style: .continuous))
-            .accessibilityHidden(true)
     }
 }

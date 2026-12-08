@@ -59,3 +59,21 @@ class_name = "ModelBudget"
 [[migrations]]
 tag = "v1-model-budget"
 new_sqlite_classes = ["ModelBudget"]
+
+# --- Optional zero-cost upgrades (enable when external setup is ready) ---
+#
+# 1. URL extraction KV cache (cuts repeat Haiku calls on popular Norwegian recipe URLs):
+#    npx wrangler kv namespace create RECIPE_CACHE
+#    [[kv_namespaces]]
+#    binding = "RECIPE_CACHE"
+#    id = "<namespace-id>"
+#
+# 2. Kassalapp Norwegian store price estimates (/v1/prices/estimate, free tier):
+#    npx wrangler secret put KASSALAPP_API_TOKEN
+#    npx wrangler kv namespace create PRICE_CACHE
+#    [[kv_namespaces]]
+#    binding = "PRICE_CACHE"
+#    id = "<namespace-id>"
+#
+# 3. App Attest enforcement (set once Apple Developer App Attest is provisioned):
+#    APP_ATTEST_REQUIRED = "true"   # under [vars] above

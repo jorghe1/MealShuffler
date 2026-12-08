@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// The app's tabs. Four, ordered by the weekly loop: plan the week, pick dishes, shop, and the
 /// family the rules belong to.
@@ -15,15 +16,16 @@ enum AppTab: Hashable {
 /// `TabView` had no selection binding, so tapping "Shopping day" opened the app wherever it
 /// was last left.
 @MainActor
-final class AppRouter: ObservableObject {
+@Observable
+final class AppRouter {
     static let shared = AppRouter()
 
-    @Published var tab: AppTab = .week
+    var tab: AppTab = .week
     /// The Week tab shows next week rather than this one.
-    @Published var showsNextWeek = false
+    var showsNextWeek = false
     /// A day of this week to open, from the widget's "Change" button. The Week screen opens
     /// that day's sheet and clears it.
-    @Published var openDay: Weekday?
+    var openDay: Weekday?
 
     func open(_ destination: ReminderDestination) {
         switch destination {

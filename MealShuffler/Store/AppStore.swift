@@ -1351,6 +1351,63 @@ final class AppStore {
         actionNotice = L10n.string("%@ did not fit the new plan for the day, so the dinner was replaced.", old.name)
     }
 
+    /// One-tap leftovers: cook enough extra on `day` to feed the household the next day,
+    /// set the next day to leftovers from `day`, and lock both so the arrangement holds.
+    @discardableResult
+    func cookDoubleForTomorrow(on day: Weekday, nextWeek: Bool = false) -> Bool {
+        guard let tomorrow = nextWeekday(after: day) else { return false }
+        guard nextWeek || (!isCompleted(on: day) && !isCompleted(on: tomorrow)) else {
+            actionNotice = L10n.string("Mark this dinner as not cooked before replacing it.")
+            return false
+        }
+        let existingPlan: WeeklyPlan? = nextWeek ? nextWeekPlan : plan
+        guard var targetPlan = existingPlan,
+              let item = targetPlan[day],
+              item.kind == .meal,
+              let mealID = item.mealID,
+              let dish = meal(id: mealID) else { return false }
+
+        rememberForUndo(L10n.string("Leftovers on %@", tomorrow.nameInSentence))
+
+        var todayContext = context(for: day, nextWeek: nextWeek)
+        var tomorrowContext = context(for: tomorrow, nextWeek: nextWeek)
+        todayContext.extraServings = max(todayContext.extraServings, tomorrowContext.diners)
+        tomorrowContext.mode = .leftovers
+        tomorrowContext.overridesDinnerMode = true
+        tomorrowContext.leftoverSourceDay = day
+        tomorrowContext.freezerBatchID = nil
+
+        if nextWeek {
+            nextWeekContexts[day] = todayContext
+            nextWeekContexts[tomorrow] = tomorrowContext
+        } else {
+            dayContexts[day] = todayContext
+            dayContexts[tomorrow] = tomorrowContext
+        }
+
+        var updatedToday = rescaled(item, to: todayContext)
+        updatedToday.isLocked = true
+        targetPlan[day] = updatedToday
+        targetPlan[tomorrow] = PlannedMeal(
+            day: tomorrow,
+            mealID: mealID,
+            isLocked: true,
+            servings: tomorrowContext.diners,
+            kind: .leftovers(sourceDay: day),
+            portionScale: tomorrowContext.portionScale
+        )
+
+        if nextWeek {
+            nextWeekPlan = targetPlan
+        } else {
+            plan = targetPlan
+        }
+        refreshConflicts()
+        reconcileGroceryChecks()
+        confirmation = L10n.string("Cooking double %@ for leftovers on %@.", dish.name, tomorrow.nameInSentence)
+        return true
+    }
+
     func swapMeals(between firstDay: Weekday, and secondDay: Weekday) {
         guard var first = plan[firstDay], var second = plan[secondDay] else { return }
         guard first.kind == .meal, second.kind == .meal, !isCompleted(on: firstDay), !isCompleted(on: secondDay) else {
@@ -1861,8 +1918,9 @@ final class AppStore {
         stockedGroceryIDs = []
     }
 
-    func explanation(for day: Weekday) -> String? {
-        guard let item = plan[day] else { return nil }
+    func explanation(for day: Weekday, nextWeek: Bool = false) -> String? {
+        let target: WeeklyPlan? = nextWeek ? nextWeekPlan : plan
+        guard let targetPlan = target, let item = targetPlan[day] else { return nil }
         switch item.kind {
         case .away: return L10n.string("Nobody is home for dinner.")
         case .takeaway: return L10n.string("This day is set aside for takeaway.")
@@ -1871,9 +1929,9 @@ final class AppStore {
         case .meal: break
         }
         guard let mealID = item.mealID, let meal = meal(id: mealID) else { return nil }
-        let match = matchContext
+        let match = matchContextForWeek(targetPlan.startDate)
         let matching = rules.filter { rule in
-            guard rule.isActive(inWeek: plan.startDate) else { return false }
+            guard rule.isActive(inWeek: targetPlan.startDate) else { return false }
             switch rule.constraint {
             case .requiredOn(let scope, let matcher):
                 return scope.covers(day) && matcher.matches(meal, context: match)
@@ -1891,10 +1949,10 @@ final class AppStore {
                 rule.summary(meals: meals, context: match)
             )
         }
-        if context(for: day).maximumPrepMinutes != nil {
+        if context(for: day, nextWeek: nextWeek).maximumPrepMinutes != nil {
             return L10n.string("Fits the time limit you set for %@.", day.nameInSentence)
         }
-        if busyDays(inWeekStarting: plan.startDate).contains(day) {
+        if busyDays(inWeekStarting: targetPlan.startDate).contains(day) {
             return L10n.string("Your calendar has something on this evening, so this one is quick.")
         }
         return favoriteMealIDs.contains(meal.id)
@@ -1921,7 +1979,7 @@ final class AppStore {
             attendance: contexts(forWeek: plan.startDate, includingCalendar: false).compactMapValues(\.attendingMemberIDs))
     }
 
-    private func matchContextForWeek(_ start: Date) -> MealMatcher.MatchContext {
+    func matchContextForWeek(_ start: Date) -> MealMatcher.MatchContext {
         var result = matchContext
         result.attendance = contexts(forWeek: start, includingCalendar: false).compactMapValues(\.attendingMemberIDs)
         return result

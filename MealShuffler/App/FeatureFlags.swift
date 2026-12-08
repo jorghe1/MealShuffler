@@ -19,4 +19,18 @@ enum FeatureFlags {
     /// sharing screens are hidden, the 30-second poll does not run and an invitation that
     /// arrives anyway is not acted on. Turn on together with per-entity records and push.
     static let householdSyncEnabled = false
+
+    /// Per-entity `CKSyncEngine` household sync (ADR 0001).
+    ///
+    /// Models, merge policies, snapshot exporter and deterministic rollover live in
+    /// `SyncEntities.swift` and `EntityStoreMigration.swift`. Flip on only after deploying
+    /// the production CloudKit record schema and completing a two-iPhone acceptance test.
+    static let entitySyncEnabled = false
+
+    /// Real Norwegian store price estimates via the Worker's Kassalapp proxy (`/v1/prices/estimate`).
+    ///
+    /// Free tier, but requires setting `KASSALAPP_API_TOKEN` on the Cloudflare Worker (and
+    /// optionally binding a `PRICE_CACHE` KV namespace). Off until that token is configured so
+    /// the shopping list never shows an unavailable feature.
+    static let storePricesEnabled = false
 }

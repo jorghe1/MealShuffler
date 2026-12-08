@@ -111,8 +111,7 @@ private struct CommunityRecipeDetail: View {
                             added ? L10n.string("Added to my meals") : L10n.string("Add to my meals"),
                             systemImage: added ? "checkmark" : "plus"
                         )
-                            .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 14)
-                    }.buttonStyle(.borderedProminent).disabled(added)
+                    }.buttonStyle(.primary).disabled(added)
 
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Rate this meal").font(.title3.bold())
@@ -124,7 +123,7 @@ private struct CommunityRecipeDetail: View {
                         Toggle("Would cook again", isOn: $wouldCookAgain)
                         Button("Submit rating") {
                             Task { await community.rate(recipeID: recipe.id, householdID: store.household.id, stars: stars, wouldCookAgain: wouldCookAgain) }
-                        }.buttonStyle(.bordered)
+                        }.buttonStyle(.secondary)
                     }.padding(18).mealCard()
 
                     VStack(alignment: .leading, spacing: 10) {

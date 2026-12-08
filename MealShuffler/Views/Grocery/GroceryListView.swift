@@ -28,6 +28,8 @@ struct GroceryListView: View {
     @State private var pendingBringList: URL?
     @State private var pdfFile: SharedFile?
     @State private var sharedText: SharedText?
+    @State private var priceEstimate: BasketPriceEstimate?
+    @State private var isEstimatingPrices = false
 
     /// The list and what is left of it. Read when an action runs; the body reads the list once
     /// and passes it down, because building it (and the Bring! link and the text exports from
@@ -66,6 +68,9 @@ struct GroceryListView: View {
                             .frame(maxWidth: .infinity, minHeight: AppTheme.tapTarget, alignment: .leading)
                     }
                     .accessibilityIdentifier("grocery.bring")
+                }
+                if FeatureFlags.storePricesEnabled, !remaining.isEmpty, bringAvailable {
+                    storePriceRow(for: remaining)
                 }
             } footer: {
                 if hasDinnersWithoutIngredients {
@@ -267,7 +272,9 @@ struct GroceryListView: View {
             } label: {
                 Label("Already have it", systemImage: "house")
             }
-            .tint(AppTheme.accent)
+            // Fixed dark green: iOS draws swipe labels in white, which loses contrast against
+            // the light-green dark-mode `accent`.
+            .tint(AppTheme.swipeAction)
             if let manual = store.manualItem(matching: item) {
                 Button(role: .destructive) { store.removeManualGroceryItems([manual.id]) } label: {
                     Label("Remove", systemImage: "trash")
@@ -406,6 +413,55 @@ struct GroceryListView: View {
             let count = try await RemindersExportService().export(remainingItems, periodID: store.shoppingPeriodID)
             store.confirmation = L10n.string("Updated %ld items in the “Meal Shuffler” list in Reminders.", count)
         } catch { exportMessage = error.localizedDescription }
+    }
+
+    @ViewBuilder
+    private func storePriceRow(for remaining: [GroceryItem]) -> some View {
+        if let estimate = priceEstimate {
+            HStack(spacing: AppTheme.Space.s) {
+                Label(
+                    L10n.string("Estimated about %ld kr (%ld of %ld items)", Int(estimate.totalNOK.rounded()), estimate.pricedCount, estimate.pricedCount + estimate.unpricedCount),
+                    systemImage: "banknote"
+                )
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.ink)
+                Spacer(minLength: AppTheme.Space.s)
+                Button {
+                    Task { await refreshPrices(for: remaining) }
+                } label: {
+                    if isEstimatingPrices { ProgressView() } else { Image(systemName: "arrow.clockwise") }
+                }
+                .buttonStyle(.borderless)
+                .disabled(isEstimatingPrices)
+                .accessibilityLabel("Refresh store prices")
+            }
+            .frame(minHeight: AppTheme.tapTarget)
+        } else {
+            Button {
+                Task { await refreshPrices(for: remaining) }
+            } label: {
+                HStack {
+                    Label("Estimate store prices", systemImage: "banknote")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.accent)
+                    Spacer()
+                    if isEstimatingPrices { ProgressView() }
+                }
+                .frame(maxWidth: .infinity, minHeight: AppTheme.tapTarget, alignment: .leading)
+            }
+            .disabled(isEstimatingPrices)
+        }
+    }
+
+    private func refreshPrices(for items: [GroceryItem]) async {
+        guard let config = RemoteRecipeExtractor.Configuration.fromBundle() else { return }
+        isEstimatingPrices = true
+        defer { isEstimatingPrices = false }
+        do {
+            priceEstimate = try await GroceryPriceClient(configuration: config).estimate(for: items)
+        } catch {
+            exportMessage = L10n.string("Store prices are not available right now.")
+        }
     }
 }
 

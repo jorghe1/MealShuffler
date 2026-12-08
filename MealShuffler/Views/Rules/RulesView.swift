@@ -11,6 +11,7 @@ import SwiftUI
 struct RulesView: View {
     @Environment(AppStore.self) private var store
     @State private var showingBuilder = false
+    @State private var showingUseUp = false
     @State private var editingRule: PlanningRule?
     @State private var ruleToDelete: PlanningRule?
 
@@ -75,6 +76,9 @@ struct RulesView: View {
             }
 
             Section {
+                Button { showingUseUp = true } label: {
+                    Label("Use up what's in the fridge", systemImage: "refrigerator")
+                }
                 Button { showingBuilder = true } label: {
                     Label("Build a rule step by step", systemImage: "slider.horizontal.3")
                 }
@@ -100,6 +104,13 @@ struct RulesView: View {
             }
         }
         .sheet(isPresented: $showingBuilder) { AddRuleView().environment(store) }
+        .sheet(isPresented: $showingUseUp) {
+            UseUpSheet(nextWeek: false) {
+                Task { await store.generateInBackground() }
+            }
+            .environment(store)
+            .presentationDetents([.medium, .large])
+        }
         .sheet(item: $editingRule) { AddRuleView(editing: $0).environment(store) }
         .confirmationDialog(
             "Delete this rule?",

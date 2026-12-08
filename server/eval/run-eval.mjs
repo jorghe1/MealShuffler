@@ -77,6 +77,28 @@ if (base === "--rescore") {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function mediaTypeFor(path) {
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".gif")) return "image/gif";
+  return "image/jpeg";
+}
+
+function buildPayload(recipe) {
+  // Supports both text fixtures (`recipe.text`) and cookbook photo fixtures (`recipe.images`:
+  // relative paths under `eval/`), so vision accuracy can be scored alongside prose recipes.
+  if (Array.isArray(recipe.images) && recipe.images.length > 0) {
+    const images = recipe.images.map(file => ({
+      data: readFileSync(new URL(file, import.meta.url)).toString("base64"),
+      mediaType: mediaTypeFor(file),
+    }));
+    return recipe.text ? { images, text: recipe.text } : { images };
+  }
+  return { text: recipe.text };
+}
+
 const results = [];
 let total = 0, totalMax = 0, failures = 0, ms = 0;
 for (const recipe of recipes) {
@@ -86,7 +108,7 @@ for (const recipe of recipes) {
     const response = await fetch(new URL("/v1/recipes/extract", base), {
       method: "POST",
       headers: { "content-type": "application/json", "x-install-id": `eval-${label}` },
-      body: JSON.stringify({ text: recipe.text }),
+      body: JSON.stringify(buildPayload(recipe)),
     });
     status = response.status;
     out = await response.json();

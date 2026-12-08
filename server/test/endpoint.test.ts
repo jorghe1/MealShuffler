@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clampRecipe, handleRequest, isJSONContentType, ModelBudget, OUTPUT_CAPS, rateLimitAddressKey } from "../src/index.ts";
+import { canonicalCacheKey, clampRecipe, handleRequest, isJSONContentType, ModelBudget, OUTPUT_CAPS, rateLimitAddressKey } from "../src/index.ts";
 
 const env = {
   MODEL_BUDGET: { idFromName: (name: string) => name as never, get: () => ({ fetch: async () => new Response(null, { status: 204 }) }) as never },
@@ -149,14 +149,58 @@ test("empty recipes and negative amounts do not become successful imports", asyn
 });
 
 
-test("inverted ranges and incomplete package amounts are rejected", async () => {
+test("inverted ranges and incomplete package amounts are repaired and flagged for review", async () => {
   for (const ingredient of [
     { ...recipe.ingredients[0], quantity: 4, upperQuantity: 2 },
     { ...recipe.ingredients[0], quantity: 2, packageQuantity: 400 },
   ]) {
     const response = await handleRequest(request({ text: "Soup" }), env,
-      async () => ({ ...recipe, ingredients: [ingredient] }));
-    assert.equal(response.status, 502);
+      async () => ({ ...recipe, confidence: "high", ingredients: [ingredient] }));
+    assert.equal(response.status, 200);
+    const output = await response.json() as typeof recipe;
+    assert.equal(output.confidence, "low");
+    assert.equal(output.ingredients[0].upperQuantity, null);
+    assert.equal(output.ingredients[0].packageQuantity, null);
+    assert.equal(output.ingredients[0].packageUnit, null);
+  }
+});
+
+test("URL extractions reuse the optional KV cache across tracking parameter variants", async () => {
+  assert.equal(
+    canonicalCacheKey("https://MatPrat.no/oppskrifter/laks/?utm_source=ig&fbclid=123#top"),
+    "v1:url:https://matprat.no/oppskrifter/laks"
+  );
+  const store = new Map<string, string>();
+  let modelCalls = 0;
+  const cachedEnv = {
+    ...env,
+    RECIPE_CACHE: {
+      get: async (key: string) => store.get(key) ?? null,
+      put: async (key: string, value: string) => { store.set(key, value); },
+    } as never,
+  };
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response("<html><body>Laks med poteter</body></html>", {
+      status: 200, headers: { "content-type": "text/html" },
+    })) as typeof fetch;
+    const first = await handleRequest(
+      request({ url: "https://matprat.no/oppskrifter/laks/?utm_source=fb" }),
+      cachedEnv,
+      async () => { modelCalls++; return { ...recipe, confidence: "high" }; },
+    );
+    assert.equal(first.status, 200);
+    assert.equal(modelCalls, 1);
+
+    const second = await handleRequest(
+      request({ url: "https://matprat.no/oppskrifter/laks?fbclid=xyz" }),
+      cachedEnv,
+      async () => { modelCalls++; return { ...recipe, confidence: "high" }; },
+    );
+    assert.equal(second.status, 200);
+    assert.equal(modelCalls, 1, "Second request with stripped tracking params hits KV cache");
+  } finally {
+    globalThis.fetch = realFetch;
   }
 });
 

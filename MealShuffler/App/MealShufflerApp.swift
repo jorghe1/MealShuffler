@@ -7,13 +7,13 @@ struct MealShufflerApp: App {
     /// first scene appears.
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = AppStoreHost.shared
-    @StateObject private var router = AppRouter.shared
+    @State private var router = AppRouter.shared
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(store)
-                .environmentObject(router)
+                .environment(router)
                 .tint(AppTheme.accent)
                 .task(id: scenePhase) {
                     // Off for the first release; see FeatureFlags.householdSyncEnabled.

@@ -10,6 +10,7 @@ import {
 } from "./page.ts";
 import { handlePublicPage } from "./share.ts";
 import { handleInfoPage } from "./info.ts";
+import { handlePriceEstimate } from "./prices.ts";
 
 /**
  * Recipe extraction for Meal Shuffler.
@@ -51,6 +52,14 @@ export interface Env {
    * of thousands of input tokens per call.
    */
   IP_RATE_LIMITER: { limit: (options: { key: string }) => Promise<{ success: boolean }> };
+  /** Optional KV cache of public URL extractions (normalised URL -> JSON, 7-day TTL). */
+  RECIPE_CACHE?: Pick<KVNamespace, "get" | "put">;
+  /** Optional Kassalapp API token enabling `/v1/prices/estimate` (free tier). */
+  KASSALAPP_API_TOKEN?: string;
+  /** Optional KV cache of Norwegian store product prices (24-hour TTL). */
+  PRICE_CACHE?: Pick<KVNamespace, "get" | "put">;
+  /** Set to "true" once Apple Developer App Attest is provisioned to require assertion headers. */
+  APP_ATTEST_REQUIRED?: string;
 }
 
 /** Mirrors GroceryAisle in the app. */
@@ -178,23 +187,68 @@ function clipEmoji(value: string): string {
   return pictographic && first.length <= OUTPUT_CAPS.emoji ? first : "";
 }
 
-/** Applies the length caps the schema leaves out on purpose (see `RecipeSchema`). */
+/** Applies the length caps the schema leaves out on purpose (see `RecipeSchema`), and repairs
+ *  minor per-ingredient range or package glitches rather than discarding a paid model call. */
 export function clampRecipe(recipe: Recipe): Recipe {
+  let needsReview = false;
+  const ingredients = recipe.ingredients.map(item => {
+    let upperQuantity = item.upperQuantity;
+    if (upperQuantity !== null && (item.quantity === null || upperQuantity < item.quantity)) {
+      upperQuantity = null;
+      needsReview = true;
+    }
+    let packageQuantity = item.packageQuantity;
+    let packageUnit = item.packageUnit === null ? null : clip(item.packageUnit, OUTPUT_CAPS.packageUnit);
+    if ((packageQuantity === null) !== (packageUnit === null || packageUnit === "")) {
+      packageQuantity = null;
+      packageUnit = null;
+      needsReview = true;
+    }
+    return {
+      ...item,
+      unit: clip(item.unit, OUTPUT_CAPS.unit),
+      originalText: clip(item.originalText, OUTPUT_CAPS.originalText),
+      upperQuantity,
+      section: item.section === null ? null : clip(item.section, OUTPUT_CAPS.section),
+      packageQuantity,
+      packageUnit,
+    };
+  });
   return {
     ...recipe,
     subtitle: clip(recipe.subtitle, OUTPUT_CAPS.subtitle),
     emoji: clipEmoji(recipe.emoji),
-    ingredients: recipe.ingredients.map(item => ({
-      ...item,
-      unit: clip(item.unit, OUTPUT_CAPS.unit),
-      originalText: clip(item.originalText, OUTPUT_CAPS.originalText),
-      section: item.section === null ? null : clip(item.section, OUTPUT_CAPS.section),
-      packageUnit: item.packageUnit === null ? null : clip(item.packageUnit, OUTPUT_CAPS.packageUnit),
-    })),
+    ingredients,
     // The array is otherwise unbounded, and there are only eleven distinct values to say.
     tags: [...new Set(recipe.tags)],
+    confidence: needsReview ? "low" : recipe.confidence,
   };
 }
+
+const TRACKING_PARAMS = new Set([
+  "fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid", "igshid", "ref", "ref_src", "s", "si",
+]);
+
+/** Stable cache key for a public recipe URL, stripped of tracking parameters and fragments. */
+export function canonicalCacheKey(rawURL: string): string | null {
+  try {
+    const parsed = new URL(rawURL);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    parsed.hash = "";
+    parsed.hostname = parsed.hostname.toLowerCase();
+    for (const key of [...parsed.searchParams.keys()]) {
+      const lower = key.toLowerCase();
+      if (lower.startsWith("utm_") || TRACKING_PARAMS.has(lower)) parsed.searchParams.delete(key);
+    }
+    parsed.searchParams.sort();
+    const cleaned = parsed.toString().replace(/\/$/, "");
+    return `v1:url:${cleaned}`;
+  } catch {
+    return null;
+  }
+}
+
+const CACHE_TTL_SECONDS = 60 * 60 * 24 * 7;
 
 // Not exported: a Worker's main module may export only handlers and Durable Object classes.
 // The same model wrangler.toml names. A deploy that lost the variable must not silently move
@@ -317,6 +371,16 @@ export async function handleRequest(request: Request, env: Env,
 
     if (request.method !== "POST") return json({ error: "Use POST." }, 405);
 
+    if (url.pathname === "/v1/prices/estimate") {
+      if (!isJSONContentType(request.headers.get("content-type"))) {
+        return json({ error: "Unsupported media type." }, 415, "unsupported_media_type");
+      }
+      if (!(await withinRateLimits(request, env))) {
+        return json({ error: "Too many requests just now. Try again shortly." }, 429);
+      }
+      return handlePriceEstimate(request, env);
+    }
+
     if (url.pathname !== "/v1/recipes/extract") return json({ error: "Not found." }, 404);
 
     // Before the rate limiters and the budget, so a refused request costs nobody anything.
@@ -325,6 +389,14 @@ export async function handleRequest(request: Request, env: Env,
     // `application/json` always needs a preflight, and this Worker answers none.
     if (!isJSONContentType(request.headers.get("content-type"))) {
       return json({ error: "Unsupported media type." }, 415, "unsupported_media_type");
+    }
+
+    if (env.APP_ATTEST_REQUIRED === "true") {
+      const keyID = request.headers.get("x-app-attest-key-id")?.trim();
+      const assertion = request.headers.get("x-app-attest-assertion")?.trim();
+      if (!keyID || !assertion) {
+        return json({ error: "App attestation required." }, 401, "attestation_required");
+      }
     }
 
     const declaredLength = Number(request.headers.get("content-length") ?? "0");
@@ -345,6 +417,17 @@ export async function handleRequest(request: Request, env: Env,
     }
       let content: Anthropic.MessageParam["content"];
       let heroImageURL: string | null = null;
+      const cacheKey = body.url && !body.text && env.RECIPE_CACHE ? canonicalCacheKey(body.url) : null;
+
+      if (cacheKey && env.RECIPE_CACHE) {
+        const cached = await env.RECIPE_CACHE.get(cacheKey);
+        if (cached) {
+          return new Response(cached, {
+            status: 200,
+            headers: { "content-type": "application/json; charset=utf-8" },
+          });
+        }
+      }
 
       if (body.url) {
         const page = await fetchPage(body.url);
@@ -374,11 +457,11 @@ export async function handleRequest(request: Request, env: Env,
       const parsed = RecipeSchema.safeParse(await extractRecipe(content));
       if (!parsed.success) throw new HttpError(502, "The recipe response was incomplete or invalid. Try another source.");
       const recipe = clampRecipe(parsed.data);
-      if (recipe.ingredients.some(item =>
-        (item.upperQuantity !== null && (item.quantity === null || item.upperQuantity < item.quantity)) ||
-        ((item.packageQuantity === null) !== (item.packageUnit === null))
-      )) throw new HttpError(502, "Some ingredient amounts could not be read reliably. Check the source and try again.");
-      return json({ ...recipe, heroImageURL });
+      const payload = { ...recipe, heroImageURL };
+      if (cacheKey && env.RECIPE_CACHE && recipe.confidence !== "low") {
+        await env.RECIPE_CACHE.put(cacheKey, JSON.stringify(payload), { expirationTtl: CACHE_TTL_SECONDS });
+      }
+      return json(payload);
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status, error.code);
       if (error instanceof Anthropic.RateLimitError) {

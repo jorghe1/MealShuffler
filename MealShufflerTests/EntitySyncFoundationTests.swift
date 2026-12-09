@@ -124,6 +124,8 @@ final class EntitySyncFoundationTests: XCTestCase {
         XCTAssertTrue(ab.stocked)
         XCTAssertEqual(ab.checked, ba.checked)
         XCTAssertEqual(ab.stocked, ba.stocked)
+        XCTAssertEqual(ab.meta.fieldClocks, ba.meta.fieldClocks)
+        XCTAssertEqual(EntityMergePolicy.merge(local: ab, remote: ab), ab)
     }
 
     func testFreezerUseLogComputesExactRemainingPortionsAcrossDevices() {

@@ -52,6 +52,9 @@ struct HLC: Codable, Hashable, Comparable, Sendable {
 /// Shared sync metadata carried by every synced entity (ADR 0001).
 struct EntityMeta: Codable, Hashable, Sendable {
     var createdAt: Date
+    /// Clock when the entity was originally created; fallback for fields not yet individually touched
+    /// so touching one field never bumps the clock of untouched sibling fields.
+    var baseClock: HLC?
     var modifiedAt: HLC
     var modifiedBy: UUID
     /// Soft delete tombstone; synced entities are never hard-deleted.
@@ -60,15 +63,18 @@ struct EntityMeta: Codable, Hashable, Sendable {
     var fieldClocks: [String: HLC]
 
     var isDeleted: Bool { deletedAt != nil }
+    var effectiveBaseClock: HLC { baseClock ?? modifiedAt }
 
     init(
         createdAt: Date = .now,
         modifiedAt: HLC,
         modifiedBy: UUID,
         deletedAt: Date? = nil,
-        fieldClocks: [String: HLC] = [:]
+        fieldClocks: [String: HLC] = [:],
+        baseClock: HLC? = nil
     ) {
         self.createdAt = createdAt
+        self.baseClock = baseClock ?? modifiedAt
         self.modifiedAt = modifiedAt
         self.modifiedBy = modifiedBy
         self.deletedAt = deletedAt
@@ -76,12 +82,15 @@ struct EntityMeta: Codable, Hashable, Sendable {
     }
 
     func clock(for field: String) -> HLC {
-        fieldClocks[field] ?? modifiedAt
+        fieldClocks[field] ?? effectiveBaseClock
     }
 
     mutating func touch(fields: [String], clock: HLC) {
-        modifiedAt = clock
-        modifiedBy = clock.deviceID
+        if baseClock == nil { baseClock = modifiedAt }
+        if clock >= modifiedAt {
+            modifiedAt = clock
+            modifiedBy = clock.deviceID
+        }
         for field in fields {
             fieldClocks[field] = clock
         }
@@ -278,39 +287,55 @@ enum EntityMergePolicy {
             result.origin = remote.origin
             result.recipeSnapshot = remote.recipeSnapshot ?? local.recipeSnapshot
             result.meta.fieldClocks[SyncPlanDay.dinnerUnitField] = remote.meta.clock(for: SyncPlanDay.dinnerUnitField)
-        } else if local.recipeSnapshot == nil, let snapshot = remote.recipeSnapshot {
-            result.recipeSnapshot = snapshot
+        } else {
+            result.meta.fieldClocks[SyncPlanDay.dinnerUnitField] = local.meta.clock(for: SyncPlanDay.dinnerUnitField)
+            if local.recipeSnapshot == nil, let snapshot = remote.recipeSnapshot {
+                result.recipeSnapshot = snapshot
+            }
         }
 
         if remote.meta.clock(for: SyncPlanDay.lockField) > local.meta.clock(for: SyncPlanDay.lockField) {
             result.isLocked = remote.isLocked
             result.meta.fieldClocks[SyncPlanDay.lockField] = remote.meta.clock(for: SyncPlanDay.lockField)
+        } else {
+            result.meta.fieldClocks[SyncPlanDay.lockField] = local.meta.clock(for: SyncPlanDay.lockField)
         }
         if remote.meta.clock(for: SyncPlanDay.cookField) > local.meta.clock(for: SyncPlanDay.cookField) {
             result.cookMemberID = remote.cookMemberID
             result.meta.fieldClocks[SyncPlanDay.cookField] = remote.meta.clock(for: SyncPlanDay.cookField)
+        } else {
+            result.meta.fieldClocks[SyncPlanDay.cookField] = local.meta.clock(for: SyncPlanDay.cookField)
         }
         if remote.meta.clock(for: SyncPlanDay.dinersField) > local.meta.clock(for: SyncPlanDay.dinersField) {
             result.diners = remote.diners
             result.meta.fieldClocks[SyncPlanDay.dinersField] = remote.meta.clock(for: SyncPlanDay.dinersField)
+        } else {
+            result.meta.fieldClocks[SyncPlanDay.dinersField] = local.meta.clock(for: SyncPlanDay.dinersField)
         }
         if remote.meta.clock(for: SyncPlanDay.extraServingsField) > local.meta.clock(for: SyncPlanDay.extraServingsField) {
             result.extraServings = remote.extraServings
             result.meta.fieldClocks[SyncPlanDay.extraServingsField] = remote.meta.clock(for: SyncPlanDay.extraServingsField)
+        } else {
+            result.meta.fieldClocks[SyncPlanDay.extraServingsField] = local.meta.clock(for: SyncPlanDay.extraServingsField)
         }
         if remote.meta.clock(for: SyncPlanDay.attendanceField) > local.meta.clock(for: SyncPlanDay.attendanceField) {
             result.attendingMemberIDs = remote.attendingMemberIDs
             result.meta.fieldClocks[SyncPlanDay.attendanceField] = remote.meta.clock(for: SyncPlanDay.attendanceField)
+        } else {
+            result.meta.fieldClocks[SyncPlanDay.attendanceField] = local.meta.clock(for: SyncPlanDay.attendanceField)
         }
         if remote.meta.clock(for: SyncPlanDay.prepLimitField) > local.meta.clock(for: SyncPlanDay.prepLimitField) {
             result.maximumPrepMinutes = remote.maximumPrepMinutes
             result.meta.fieldClocks[SyncPlanDay.prepLimitField] = remote.meta.clock(for: SyncPlanDay.prepLimitField)
+        } else {
+            result.meta.fieldClocks[SyncPlanDay.prepLimitField] = local.meta.clock(for: SyncPlanDay.prepLimitField)
         }
 
         if remote.meta.modifiedAt > result.meta.modifiedAt {
             result.meta.modifiedAt = remote.meta.modifiedAt
             result.meta.modifiedBy = remote.meta.modifiedBy
         }
+        result.meta.baseClock = min(local.meta.effectiveBaseClock, remote.meta.effectiveBaseClock)
         result.meta.createdAt = min(local.meta.createdAt, remote.meta.createdAt)
         return PlanDayMergeResult(merged: result, protectedCookedDay: protectedCooked)
     }
@@ -318,18 +343,29 @@ enum EntityMergePolicy {
     /// Per-field LWW on shopping item marks (`checked` and `stocked` merge independently).
     static func merge(local: SyncShoppingMark, remote: SyncShoppingMark) -> SyncShoppingMark {
         var result = local
-        if remote.meta.clock(for: SyncShoppingMark.checkedField) > local.meta.clock(for: SyncShoppingMark.checkedField) {
+        let localChecked = local.meta.clock(for: SyncShoppingMark.checkedField)
+        let remoteChecked = remote.meta.clock(for: SyncShoppingMark.checkedField)
+        if remoteChecked > localChecked {
             result.checked = remote.checked
-            result.meta.fieldClocks[SyncShoppingMark.checkedField] = remote.meta.clock(for: SyncShoppingMark.checkedField)
+            result.meta.fieldClocks[SyncShoppingMark.checkedField] = remoteChecked
+        } else {
+            result.meta.fieldClocks[SyncShoppingMark.checkedField] = localChecked
         }
-        if remote.meta.clock(for: SyncShoppingMark.stockedField) > local.meta.clock(for: SyncShoppingMark.stockedField) {
+
+        let localStocked = local.meta.clock(for: SyncShoppingMark.stockedField)
+        let remoteStocked = remote.meta.clock(for: SyncShoppingMark.stockedField)
+        if remoteStocked > localStocked {
             result.stocked = remote.stocked
-            result.meta.fieldClocks[SyncShoppingMark.stockedField] = remote.meta.clock(for: SyncShoppingMark.stockedField)
+            result.meta.fieldClocks[SyncShoppingMark.stockedField] = remoteStocked
+        } else {
+            result.meta.fieldClocks[SyncShoppingMark.stockedField] = localStocked
         }
+
         if remote.meta.modifiedAt > result.meta.modifiedAt {
             result.meta.modifiedAt = remote.meta.modifiedAt
             result.meta.modifiedBy = remote.meta.modifiedBy
         }
+        result.meta.baseClock = min(local.meta.effectiveBaseClock, remote.meta.effectiveBaseClock)
         result.meta.createdAt = min(local.meta.createdAt, remote.meta.createdAt)
         return result
     }

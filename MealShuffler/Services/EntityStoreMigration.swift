@@ -186,14 +186,17 @@ enum DeterministicWeekRollover {
     ) -> (claim: SyncWeekClaim, result: GenerationResult) {
         let weekKey = SyncDayKey.from(date: weekStart, calendar: calendar)
         let weekSeed = seed(householdID: householdID, weekStartKey: weekKey)
-        let generator = MealPlanGenerator(random: SeededRandomSource(seed: weekSeed))
+        let generator = MealPlanGenerator(
+            random: SeededRandomSource(seed: weekSeed),
+            orderedDays: Weekday.allCases
+        )
         let result = generator.generate(
             preferredMeals: preferredMeals,
             allMeals: allMeals,
             rules: rules,
             contexts: contexts,
             taste: taste,
-            existingPlan: existingPlan,
+            existingPlan: existingPlan ?? WeeklyPlan(startDate: weekStart, meals: []),
             matchContext: matchContext
         )
         let clock = HLC.initial(at: now, deviceID: deviceID)
